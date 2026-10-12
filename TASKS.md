@@ -78,8 +78,8 @@ localhost/
 
 ## Phase 1: Setup
 
-- [ ] 1. Create the Cargo project with `libc`, `.gitignore`, a short README and this task list (`init: project skeleton`)
-- [ ] 2. Create the empty folders and `mod.rs` files from the layout above (`chore: module skeleton`)
+- [x] 1. Create the Cargo project with `libc`, `.gitignore`, a short README and this task list (`init: project skeleton`)
+- [x] 2. Create the empty folders and `mod.rs` files from the layout above (`chore: module skeleton`)
 
 ## Phase 2: The config file
 
