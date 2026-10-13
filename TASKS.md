@@ -80,7 +80,7 @@ these tasks are enough. One task = one commit, do them in order.
 
 ## Phase 6: Cookies, sessions, CGI
 
-- [ ] 17. Parse `Cookie`, add `Set-Cookie`, keep a session store (random id from
+- [x] 17. Parse `Cookie`, add `Set-Cookie`, keep a session store (random id from
       `/dev/urandom`, idle expiry), and a visit-counter demo (`feat: sessions`)
 - [ ] 18. CGI: pick the script by extension and build the env (`REQUEST_METHOD`,
       `QUERY_STRING`, `PATH_INFO`, `CONTENT_LENGTH`, `CONTENT_TYPE`,

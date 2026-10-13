@@ -10,6 +10,7 @@ use crate::config::settings::Config;
 use crate::handlers;
 use crate::net::epoll::{Epoll, Event, READ, WRITE};
 use crate::net::listener::Listener;
+use crate::session::SessionStore;
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const TICK_MS: i32 = 1000;
@@ -19,6 +20,7 @@ pub struct Server {
     epoll: Epoll,
     listeners: HashMap<RawFd, Listener>,
     clients: HashMap<RawFd, Client>,
+    sessions: SessionStore,
 }
 
 impl Server {
@@ -35,6 +37,7 @@ impl Server {
             epoll,
             listeners: by_fd,
             clients: HashMap::new(),
+            sessions: SessionStore::default(),
         })
     }
 
@@ -117,7 +120,7 @@ impl Server {
         let (response, keep_alive) = match parsed {
             Ok(None) => return,
             Ok(Some(request)) => (
-                handlers::handle(config, listen, &request),
+                handlers::handle(config, listen, &mut self.sessions, &request),
                 request.keep_alive(),
             ),
             // The rest of a bad request is unknown, so we cannot keep the connection.

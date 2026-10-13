@@ -180,3 +180,29 @@ fn keep_alive_and_survival() {
     let ok = server.send(&[b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"]);
     assert_eq!(status(&ok), 200);
 }
+
+#[test]
+fn sessions() {
+    let server = start();
+    let get = |cookie: &str| {
+        let request = format!(
+            "GET /session HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{cookie}\r\n"
+        );
+        server.send(&[request.as_bytes()])
+    };
+    let first = get("");
+    let set_cookie = first
+        .lines()
+        .find_map(|line| line.strip_prefix("Set-Cookie: "))
+        .expect("no Set-Cookie on first visit");
+    let id = set_cookie.split(';').next().unwrap();
+    assert!(first.contains("visited this page 1 time"));
+
+    let second = get(&format!("Cookie: {id}\r\n"));
+    assert!(second.contains("visited this page 2 time"), "{second}");
+    assert!(!second.contains("Set-Cookie"));
+
+    let stranger = get("");
+    assert!(stranger.contains("visited this page 1 time"));
+    assert!(!stranger.contains(id));
+}
