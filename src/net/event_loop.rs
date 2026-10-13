@@ -121,7 +121,7 @@ impl Server {
                 request.keep_alive(),
             ),
             // The rest of a bad request is unknown, so we cannot keep the connection.
-            Err(status) => (handlers::error(status), false),
+            Err(status) => (handlers::error_for(config, listen, status), false),
         };
         client.keep_alive = keep_alive;
         client.write_buf = response.to_bytes(keep_alive);
@@ -159,7 +159,7 @@ mod tests {
     use std::net::TcpStream;
 
     fn start() -> std::net::SocketAddr {
-        let config = parse("server { listen 127.0.0.1:0; location / { root www; } }").unwrap();
+        let config = parse("server { listen 127.0.0.1:0; location / { root www; index index.html; } }").unwrap();
         let listeners = open_listeners(&config).unwrap();
         let address = listeners[0].socket.local_addr().unwrap();
         std::thread::spawn(move || Server::new(config, listeners).unwrap().run());
@@ -177,12 +177,13 @@ mod tests {
         let address = start();
         let mut browser = TcpStream::connect(address).unwrap();
         browser
-            .write_all(b"GET /a%20b HTTP/1.1\r\nHost: x\r\n")
+            .write_all(b"GET /index.html HTTP/1.1\r\nHost: x\r\n")
             .unwrap();
         browser.write_all(b"Connection: close\r\n\r\n").unwrap();
         let answer = read_all(&mut browser);
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"));
-        assert!(answer.ends_with("Connection: close\r\n\r\nHello: GET /a b\n"));
+        assert!(answer.contains("Connection: close\r\n"));
+        assert!(answer.contains("It works!"));
 
         let mut browser = TcpStream::connect(address).unwrap();
         browser.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
@@ -200,19 +201,19 @@ mod tests {
         let mut buf = [0u8; 4096];
 
         browser
-            .write_all(b"GET /one HTTP/1.1\r\nHost: x\r\n\r\n")
+            .write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
             .unwrap();
         let n = browser.read(&mut buf).unwrap();
         let first = String::from_utf8_lossy(&buf[..n]).to_string();
         assert!(first.contains("Connection: keep-alive\r\n"));
-        assert!(first.ends_with("Hello: GET /one\n"));
+        assert!(first.contains("It works!"));
 
         // Two requests in one packet, the last one closes.
         browser
-            .write_all(b"GET /two HTTP/1.1\r\nHost: x\r\n\r\nGET /three HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .write_all(b"GET /index.html HTTP/1.1\r\nHost: x\r\n\r\nGET /missing HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
             .unwrap();
         let rest = read_all(&mut browser);
-        assert!(rest.contains("Hello: GET /two\n"));
-        assert!(rest.ends_with("Hello: GET /three\n"));
+        assert!(rest.contains("It works!"));
+        assert!(rest.contains("HTTP/1.1 404 Not Found"));
     }
 }

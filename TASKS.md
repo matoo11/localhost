@@ -69,10 +69,10 @@ these tasks are enough. One task = one commit, do them in order.
 - [x] 13. Pick the server by `Host` (the first one on that port is the default), pick the
       route by longest prefix, send 405 + `Allow`, and handle redirects
       (`feat: routing`)
-- [ ] 14. Turn the URL into a file path under root, with 403 on `..`. Serve the file,
+- [x] 14. Turn the URL into a file path under root, with 403 on `..`. Serve the file,
       send 404 if it's missing, use the index file for folders, and show the
       autoindex listing or 403 (`feat: static files`)
-- [ ] 15. Error pages: the ones from the config, and a built-in page as fallback.
+- [x] 15. Error pages: the ones from the config, and a built-in page as fallback.
       Any internal failure becomes 500 (`feat: error pages`)
 - [ ] 16. Uploads: raw body and `multipart/form-data` into `upload_dir` with safe names,
       answering 201. DELETE answers 204 / 404 / 403. Add `www/upload.html`
