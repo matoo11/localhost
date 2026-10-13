@@ -57,10 +57,8 @@ fn route_request(server: &ServerSettings, request: &Request) -> Response {
     }
     match request.method {
         Method::Get => static_files::serve(route, &request.path),
-        // Placeholder until uploads and DELETE (task 16).
-        _ => Response::text(
-            Status::Ok,
-            &format!("Hello: {} {}\n", request.method.as_str(), request.path),
-        ),
+        Method::Post => upload::upload(route, request),
+        Method::Delete => delete::delete(route, &request.path),
+        Method::Other(_) => error(Status::MethodNotAllowed),
     }
 }

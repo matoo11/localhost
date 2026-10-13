@@ -75,7 +75,7 @@ fn serve_file(path: &Path) -> Response {
 }
 
 /// Blocks symlinks that point outside the root.
-fn inside_root(route: &RouteSettings, path: &Path) -> bool {
+pub fn inside_root(route: &RouteSettings, path: &Path) -> bool {
     let Some(root) = &route.root else {
         return false;
     };

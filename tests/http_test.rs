@@ -9,6 +9,7 @@ use std::time::Duration;
 struct Server {
     child: Child,
     port: u16,
+    uploads: String,
 }
 
 impl Drop for Server {
@@ -24,11 +25,15 @@ fn start() -> Server {
         .local_addr()
         .unwrap()
         .port();
+    let uploads = format!("{}/uploads_{port}", env!("CARGO_TARGET_TMPDIR"));
+    let _ = std::fs::remove_dir_all(&uploads);
+    std::fs::create_dir_all(&uploads).unwrap();
     let config = format!(
         "server {{
             listen 127.0.0.1:{port};
             client_max_body_size 1048576;
             location / {{ methods GET POST; root www; index index.html; }}
+            location /up {{ methods GET POST DELETE; root {uploads}; upload_dir {uploads}; }}
         }}"
     );
     let path = format!("{}/http_test_{port}.conf", env!("CARGO_TARGET_TMPDIR"));
@@ -41,7 +46,11 @@ fn start() -> Server {
         .unwrap();
     for _ in 0..50 {
         if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            return Server { child, port };
+            return Server {
+                child,
+                port,
+                uploads,
+            };
         }
         sleep(Duration::from_millis(50));
     }
@@ -87,21 +96,41 @@ fn split_packets() {
 }
 
 #[test]
-fn bodies() {
+fn bodies_and_delete() {
     let server = start();
     let fixed = server.send(&[
-        b"POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 11\r\n\r\nhello",
+        b"POST /up/fixed.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 11\r\n\r\nhello",
         b" world",
     ]);
-    assert!(!matches!(status(&fixed), 400 | 413), "{fixed}");
+    assert_eq!(status(&fixed), 201, "{fixed}");
+    let saved = std::fs::read_to_string(format!("{}/fixed.txt", server.uploads)).unwrap();
+    assert_eq!(saved, "hello world");
 
     let chunked = server.send(&[
-        b"POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"POST /up/chunked.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n",
         b"5\r\nhello\r\n",
         b"6\r\n world\r\n",
         b"0\r\n\r\n",
     ]);
-    assert!(!matches!(status(&chunked), 400 | 413), "{chunked}");
+    assert_eq!(status(&chunked), 201, "{chunked}");
+    let saved = std::fs::read_to_string(format!("{}/chunked.txt", server.uploads)).unwrap();
+    assert_eq!(saved, "hello world");
+
+    let multipart = "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"form.txt\"\r\n\r\nfrom a form\r\n--B--\r\n";
+    let request = format!(
+        "POST /up HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: {}\r\n\r\n{multipart}",
+        multipart.len()
+    );
+    assert_eq!(status(&server.send(&[request.as_bytes()])), 201);
+    let saved = std::fs::read_to_string(format!("{}/form.txt", server.uploads)).unwrap();
+    assert_eq!(saved, "from a form");
+
+    let delete = b"DELETE /up/form.txt HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+    assert_eq!(status(&server.send(&[delete])), 204);
+    assert_eq!(status(&server.send(&[delete])), 404);
+
+    let not_allowed = b"DELETE /index.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+    assert_eq!(status(&server.send(&[not_allowed])), 405);
 }
 
 #[test]

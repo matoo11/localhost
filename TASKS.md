@@ -74,7 +74,7 @@ these tasks are enough. One task = one commit, do them in order.
       autoindex listing or 403 (`feat: static files`)
 - [x] 15. Error pages: the ones from the config, and a built-in page as fallback.
       Any internal failure becomes 500 (`feat: error pages`)
-- [ ] 16. Uploads: raw body and `multipart/form-data` into `upload_dir` with safe names,
+- [x] 16. Uploads: raw body and `multipart/form-data` into `upload_dir` with safe names,
       answering 201. DELETE answers 204 / 404 / 403. Add `www/upload.html`
       (`feat: upload and delete`)
 
