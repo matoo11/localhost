@@ -87,7 +87,7 @@ these tasks are enough. One task = one commit, do them in order.
       `HTTP_COOKIE` ...). Spawn it in the script's folder, with the pipes in epoll.
       Write the body, close stdin, read the output, and split it into headers + body
       (`feat: cgi`)
-- [ ] 19. CGI cleanup: kill a script after 5 s and answer 504. A script that fails gives 500.
+- [x] 19. CGI cleanup: kill a script after 5 s and answer 504. A script that fails gives 500.
       Reap every child with `try_wait` (`feat: cgi timeout`)
 - [ ] 20. Add `www/cgi-bin/hello.py`, `form.py` and `slow.py`, with tests for GET, POST,
       query string and slow (`test: cgi`)

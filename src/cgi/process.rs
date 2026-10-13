@@ -5,11 +5,14 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::time::{Duration, Instant};
 
 use super::CgiJob;
 use crate::client::Progress;
 
 const READ_CHUNK: usize = 8192;
+pub const CGI_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_OUTPUT: usize = 64 * 1024 * 1024;
 
 pub struct CgiProcess {
     pub child: Child,
@@ -19,6 +22,8 @@ pub struct CgiProcess {
     written: usize,
     pub output: Vec<u8>,
     pub error_pages: HashMap<u16, PathBuf>,
+    /// The script is killed (504) if it is not done by then.
+    pub deadline: Instant,
 }
 
 /// Starts `interpreter script` in the script's folder, with non-blocking pipes.
@@ -58,6 +63,7 @@ pub fn spawn(job: CgiJob) -> io::Result<CgiProcess> {
         written: 0,
         output: Vec::new(),
         error_pages: job.error_pages,
+        deadline: Instant::now() + CGI_TIMEOUT,
     };
     if process.input.is_empty() {
         // No body: close stdin now so the script sees EOF.
@@ -106,6 +112,10 @@ impl CgiProcess {
             Ok(n) => {
                 self.output
                     .extend_from_slice(chunk.get(..n).unwrap_or_default());
+                if self.output.len() > MAX_OUTPUT {
+                    // Too much: stop reading. The script then fails to write and exits (500).
+                    return Progress::Closed;
+                }
                 Progress::Continue
             }
             Err(e) if is_retry(&e) => Progress::Continue,

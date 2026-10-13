@@ -18,6 +18,8 @@ use crate::session::SessionStore;
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const TICK_MS: i32 = 1000;
+/// Used while a script has closed its output but has not exited yet.
+const SHORT_TICK_MS: i32 = 10;
 
 pub struct Server {
     config: Config,
@@ -58,7 +60,14 @@ impl Server {
     }
 
     fn turn(&mut self) -> io::Result<()> {
-        for event in self.epoll.wait(TICK_MS)? {
+        let exiting = self.clients.values().any(|client| {
+            client
+                .cgi
+                .as_ref()
+                .is_some_and(|cgi| cgi.stdout.is_none())
+        });
+        let timeout = if exiting { SHORT_TICK_MS } else { TICK_MS };
+        for event in self.epoll.wait(timeout)? {
             if self.listeners.contains_key(&event.fd) {
                 self.accept(event.fd);
             } else if let Some(&client_fd) = self.pipes.get(&event.fd) {
@@ -67,6 +76,7 @@ impl Server {
                 self.handle_client(event);
             }
         }
+        self.check_cgis();
         self.close_expired();
         self.zombies
             .retain_mut(|child| matches!(child.try_wait(), Ok(None)));
@@ -210,24 +220,60 @@ impl Server {
         } else if cgi.read_output() != Progress::Continue {
             cgi.stdout = None;
             self.forget_pipe(event.fd);
-            self.finish_cgi(client_fd);
+            self.try_finish_cgi(client_fd);
         }
     }
 
-    /// The script closed its output: turn it into the response.
-    fn finish_cgi(&mut self, client_fd: RawFd) {
+    /// Once the script closed its output and exited, turn the output into the response.
+    fn try_finish_cgi(&mut self, client_fd: RawFd) {
         let Some(cgi) = self
             .clients
             .get_mut(&client_fd)
-            .and_then(|client| client.cgi.take())
+            .and_then(|client| client.cgi.as_mut())
         else {
             return;
         };
-        let response = output::parse(&cgi.output)
-            .unwrap_or_else(|| handlers::error(Status::InternalServerError));
+        if cgi.stdout.is_some() {
+            return;
+        }
+        let response = match cgi.child.try_wait() {
+            Ok(None) => return,
+            Ok(Some(status)) if status.success() => output::parse(&cgi.output)
+                .unwrap_or_else(|| handlers::error(Status::InternalServerError)),
+            _ => handlers::error(Status::InternalServerError),
+        };
         let response = error_page::with_pages(&cgi.error_pages, response);
-        self.release_cgi(cgi, false);
+        self.drop_cgi(client_fd);
         self.send(client_fd, response);
+    }
+
+    /// Finishes scripts that exited, and kills the ones that took too long (504).
+    fn check_cgis(&mut self) {
+        let now = Instant::now();
+        let running: Vec<(RawFd, bool)> = self
+            .clients
+            .iter()
+            .filter_map(|(fd, client)| {
+                let cgi = client.cgi.as_ref()?;
+                Some((*fd, now >= cgi.deadline))
+            })
+            .collect();
+        for (fd, too_slow) in running {
+            self.try_finish_cgi(fd);
+            if !too_slow {
+                continue;
+            }
+            let pages = self
+                .clients
+                .get(&fd)
+                .and_then(|client| client.cgi.as_ref())
+                .map(|cgi| cgi.error_pages.clone());
+            if let Some(pages) = pages {
+                self.drop_cgi(fd);
+                let response = error_page::with_pages(&pages, handlers::error(Status::GatewayTimeout));
+                self.send(fd, response);
+            }
+        }
     }
 
     fn forget_pipe(&mut self, pipe: RawFd) {
