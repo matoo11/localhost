@@ -36,7 +36,7 @@ these tasks are enough. One task = one commit, do them in order.
       `client_max_body_size`, and `location` with `methods`, `root`, `index`,
       `autoindex`, `redirect`, `upload_dir`, `cgi .py /usr/bin/python3`
       (`feat: config settings`)
-- [ ] 4. Tokenizer + parser for `server { location { } }`, with line numbers in errors
+- [x] 4. Tokenizer + parser for `server { location { } }`, with line numbers in errors
       (`feat: config parser`)
 - [ ] 5. Checks: no `listen`, bad port, unknown option, unclosed `{`, duplicate
       host:port:server_name, missing root folder. Print the error and exit 1
