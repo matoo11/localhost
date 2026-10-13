@@ -38,7 +38,7 @@ these tasks are enough. One task = one commit, do them in order.
       (`feat: config settings`)
 - [x] 4. Tokenizer + parser for `server { location { } }`, with line numbers in errors
       (`feat: config parser`)
-- [ ] 5. Checks: no `listen`, bad port, unknown option, unclosed `{`, duplicate
+- [x] 5. Checks: no `listen`, bad port, unknown option, unclosed `{`, duplicate
       host:port:server_name, missing root folder. Print the error and exit 1
       (`feat: config checks`)
 - [ ] 6. `config/broken/*.conf` plus `tests/config_test.rs`: every broken file is rejected,

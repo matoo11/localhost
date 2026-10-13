@@ -29,6 +29,10 @@ fn main() {
             exit(1);
         }
     };
+    if let Err(error) = config::checks::check(&config) {
+        eprintln!("localhost: {path}: {error}");
+        exit(1);
+    }
     for server in &config.servers {
         let listens: Vec<String> = server
             .listens
