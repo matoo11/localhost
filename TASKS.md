@@ -46,7 +46,7 @@ these tasks are enough. One task = one commit, do them in order.
 
 ## Phase 3: Sockets and the loop (`src/net/`, `src/client.rs`)
 
-- [ ] 7. `epoll.rs`: safe `add` / `modify` / `delete` / `wait`, and a non-blocking
+- [x] 7. `epoll.rs`: safe `add` / `modify` / `delete` / `wait`, and a non-blocking
       listener for each unique host:port. Ignore `SIGPIPE` (`feat: epoll and listeners`)
 - [ ] 8. Event loop: accept clients, keep a `Client` (read buffer, write buffer + offset,
       deadline), switch between read and write interest, close on EOF or error, and

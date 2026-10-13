@@ -9,6 +9,7 @@ mod net;
 mod router;
 mod session;
 
+use std::os::fd::AsRawFd;
 use std::process::exit;
 
 fn main() {
@@ -33,17 +34,29 @@ fn main() {
         eprintln!("localhost: {path}: {error}");
         exit(1);
     }
-    for server in &config.servers {
-        let listens: Vec<String> = server
-            .listens
-            .iter()
-            .map(|l| format!("{}:{}", l.host, l.port))
-            .collect();
+    net::listener::ignore_sigpipe();
+    let listeners = match net::listener::open_listeners(&config) {
+        Ok(listeners) => listeners,
+        Err(error) => {
+            eprintln!("localhost: cannot listen on {error}");
+            exit(1);
+        }
+    };
+    let epoll = match net::epoll::Epoll::new() {
+        Ok(epoll) => epoll,
+        Err(error) => {
+            eprintln!("localhost: epoll: {error}");
+            exit(1);
+        }
+    };
+    for listener in &listeners {
+        if let Err(error) = epoll.add(listener.socket.as_raw_fd(), net::epoll::READ) {
+            eprintln!("localhost: epoll: {error}");
+            exit(1);
+        }
         println!(
-            "server {:?} on {} with {} route(s)",
-            server.server_names,
-            listens.join(", "),
-            server.routes.len()
+            "listening on http://{}:{}",
+            listener.listen.host, listener.listen.port
         );
     }
 }
