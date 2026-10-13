@@ -54,7 +54,7 @@ these tasks are enough. One task = one commit, do them in order.
 
 ## Phase 4: HTTP (`src/http/`)
 
-- [ ] 9. `Method`, `Status` (200 201 204 301 302 400 403 404 405 408 413 500 504),
+- [x] 9. `Method`, `Status` (200 201 204 301 302 400 403 404 405 408 413 500 504),
       and case-insensitive `Headers` (`feat: http types`)
 - [ ] 10. Incremental parser: request line, `%XX` decoding, query string, headers
       (32 KiB cap), body by `Content-Length` or chunked. Errors give 400, and a
