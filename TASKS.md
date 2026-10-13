@@ -31,7 +31,7 @@ these tasks are enough. One task = one commit, do them in order.
 
 ## Phase 2: Config (`src/config/`)
 
-- [ ] 3. Write `config/server.conf` and the `ServerSettings` / `RouteSettings` structs
+- [x] 3. Write `config/server.conf` and the `ServerSettings` / `RouteSettings` structs
       to match it: `listen host:port` (several allowed), `server_name`, `error_page`,
       `client_max_body_size`, and `location` with `methods`, `root`, `index`,
       `autoindex`, `redirect`, `upload_dir`, `cgi .py /usr/bin/python3`
