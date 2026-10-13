@@ -7,6 +7,18 @@ use super::status::Status;
 
 pub const MAX_HEAD: usize = 32 * 1024;
 
+impl Request {
+    /// HTTP/1.1 keeps the connection open unless told `close`; 1.0 only if told `keep-alive`.
+    pub fn keep_alive(&self) -> bool {
+        let connection = self.headers.get("Connection").unwrap_or_default();
+        if self.version == "HTTP/1.0" {
+            connection.eq_ignore_ascii_case("keep-alive")
+        } else {
+            !connection.eq_ignore_ascii_case("close")
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Request {
     pub method: Method,

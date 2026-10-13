@@ -59,7 +59,7 @@ these tasks are enough. One task = one commit, do them in order.
 - [x] 10. Incremental parser: request line, `%XX` decoding, query string, headers
       (32 KiB cap), body by `Content-Length` or chunked. Errors give 400, and a
       too-big body gives 413 as soon as we know (`feat: request parser`)
-- [ ] 11. `Response` builder (`Date`, `Server`, `Content-Length`, MIME by extension),
+- [x] 11. `Response` builder (`Date`, `Server`, `Content-Length`, MIME by extension),
       keep-alive and `Connection: close` (`feat: responses and keep-alive`)
 - [ ] 12. `tests/http_test.rs`: split packets, chunked, malformed, oversized
       (`test: request parser`)

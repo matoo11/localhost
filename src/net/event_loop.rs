@@ -7,13 +7,14 @@ use std::time::{Duration, Instant};
 
 use crate::client::{Client, Progress};
 use crate::config::settings::DEFAULT_MAX_BODY_SIZE;
+use crate::http::request::Request;
+use crate::http::response::Response;
 use crate::http::status::Status;
 use crate::net::epoll::{Epoll, Event, READ, WRITE};
 use crate::net::listener::Listener;
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const TICK_MS: i32 = 1000;
-
 
 pub struct Server {
     epoll: Epoll,
@@ -72,42 +73,52 @@ impl Server {
     }
 
     fn handle_client(&mut self, event: Event) {
-        let Some(client) = self.clients.get_mut(&event.fd) else {
+        let fd = event.fd;
+        let Some(client) = self.clients.get_mut(&fd) else {
             return;
         };
         let progress = if event.writable {
             client.write_once(CLIENT_TIMEOUT)
         } else if event.readable {
-            let progress = client.read_once(CLIENT_TIMEOUT);
-            let parsed = match progress {
-                Progress::Continue => client
-                    .parser
-                    .feed(&mut client.read_buf, |_| DEFAULT_MAX_BODY_SIZE),
-                _ => Ok(None),
-            };
-            // Until we have real responses (task 11), answer with plain text.
-            let answer = match parsed {
-                Ok(None) => None,
-                Ok(Some(request)) => Some(plain(
-                    Status::Ok,
-                    &format!("Hello: {} {}\n", request.method.as_str(), request.path),
-                )),
-                Err(status) => Some(plain(status, &format!("{}\n", status.reason()))),
-            };
-            if let Some(answer) = answer {
-                client.write_buf = answer;
-                client.written = 0;
-                if self.epoll.modify(event.fd, WRITE).is_err() {
-                    self.close(event.fd);
-                    return;
-                }
-            }
-            progress
+            client.read_once(CLIENT_TIMEOUT)
         } else {
             Progress::Closed
         };
-        if progress != Progress::Continue {
-            self.close(event.fd);
+        match progress {
+            Progress::Closed => self.close(fd),
+            Progress::Continue if event.readable => self.respond_if_ready(fd),
+            Progress::Continue => {}
+            Progress::Done if client.keep_alive => {
+                client.write_buf.clear();
+                client.written = 0;
+                if self.epoll.modify(fd, READ).is_err() {
+                    self.close(fd);
+                    return;
+                }
+                // A pipelined request may already be waiting in read_buf.
+                self.respond_if_ready(fd);
+            }
+            Progress::Done => self.close(fd),
+        }
+    }
+
+    /// If read_buf holds a complete request, prepare the response and switch to WRITE.
+    fn respond_if_ready(&mut self, fd: RawFd) {
+        let Some(client) = self.clients.get_mut(&fd) else {
+            return;
+        };
+        let (response, keep_alive) =
+            match client.parser.feed(&mut client.read_buf, |_| DEFAULT_MAX_BODY_SIZE) {
+                Ok(None) => return,
+                Ok(Some(request)) => (handle(&request), request.keep_alive()),
+                // The rest of a bad request is unknown, so we cannot keep the connection.
+                Err(status) => (Response::text(status, status.reason()), false),
+            };
+        client.keep_alive = keep_alive;
+        client.write_buf = response.to_bytes(keep_alive);
+        client.written = 0;
+        if self.epoll.modify(fd, WRITE).is_err() {
+            self.close(fd);
         }
     }
 
@@ -130,14 +141,12 @@ impl Server {
     }
 }
 
-fn plain(status: Status, body: &str) -> Vec<u8> {
-    format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        status.code(),
-        status.reason(),
-        body.len()
+/// Placeholder until routing (task 13).
+fn handle(request: &Request) -> Response {
+    Response::text(
+        Status::Ok,
+        &format!("Hello: {} {}\n", request.method.as_str(), request.path),
     )
-    .into_bytes()
 }
 
 #[cfg(test)]
@@ -148,25 +157,57 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
 
-    #[test]
-    fn answers_and_closes() {
+    fn start() -> std::net::SocketAddr {
         let config = parse("server { listen 127.0.0.1:0; }").unwrap();
         let listeners = open_listeners(&config).unwrap();
         let address = listeners[0].socket.local_addr().unwrap();
         std::thread::spawn(move || Server::new(listeners).unwrap().run());
+        address
+    }
 
-        let mut browser = TcpStream::connect(address).unwrap();
-        browser.write_all(b"GET /a%20b HTTP/1.1\r\nHost: x\r\n").unwrap();
-        browser.write_all(b"\r\n").unwrap();
+    fn read_all(browser: &mut TcpStream) -> String {
         let mut answer = String::new();
         browser.read_to_string(&mut answer).unwrap();
+        answer
+    }
+
+    #[test]
+    fn close_and_errors() {
+        let address = start();
+        let mut browser = TcpStream::connect(address).unwrap();
+        browser.write_all(b"GET /a%20b HTTP/1.1\r\nHost: x\r\n").unwrap();
+        browser.write_all(b"Connection: close\r\n\r\n").unwrap();
+        let answer = read_all(&mut browser);
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"));
-        assert!(answer.ends_with("\r\n\r\nHello: GET /a b\n"));
+        assert!(answer.ends_with("Connection: close\r\n\r\nHello: GET /a b\n"));
+
+        let mut browser = TcpStream::connect(address).unwrap();
+        browser.write_all(b"GET / HTTP/1.0\r\n\r\n").unwrap();
+        assert!(read_all(&mut browser).contains("Connection: close\r\n"));
 
         let mut browser = TcpStream::connect(address).unwrap();
         browser.write_all(b"BROKEN\r\n\r\n").unwrap();
-        let mut answer = String::new();
-        browser.read_to_string(&mut answer).unwrap();
-        assert!(answer.starts_with("HTTP/1.1 400 Bad Request\r\n"));
+        assert!(read_all(&mut browser).starts_with("HTTP/1.1 400 Bad Request\r\n"));
+    }
+
+    #[test]
+    fn keep_alive_and_pipelining() {
+        let address = start();
+        let mut browser = TcpStream::connect(address).unwrap();
+        let mut buf = [0u8; 4096];
+
+        browser.write_all(b"GET /one HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        let n = browser.read(&mut buf).unwrap();
+        let first = String::from_utf8_lossy(&buf[..n]).to_string();
+        assert!(first.contains("Connection: keep-alive\r\n"));
+        assert!(first.ends_with("Hello: GET /one\n"));
+
+        // Two requests in one packet, the last one closes.
+        browser
+            .write_all(b"GET /two HTTP/1.1\r\nHost: x\r\n\r\nGET /three HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
+            .unwrap();
+        let rest = read_all(&mut browser);
+        assert!(rest.contains("Hello: GET /two\n"));
+        assert!(rest.ends_with("Hello: GET /three\n"));
     }
 }

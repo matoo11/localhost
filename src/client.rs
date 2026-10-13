@@ -22,6 +22,7 @@ pub struct Client {
     pub written: usize,
     pub deadline: Instant,
     pub parser: RequestParser,
+    pub keep_alive: bool,
 }
 
 impl Client {
@@ -33,6 +34,7 @@ impl Client {
             written: 0,
             deadline: Instant::now() + timeout,
             parser: RequestParser::default(),
+            keep_alive: false,
         }
     }
 
