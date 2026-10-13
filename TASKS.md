@@ -41,8 +41,8 @@ these tasks are enough. One task = one commit, do them in order.
 - [x] 5. Checks: no `listen`, bad port, unknown option, unclosed `{`, duplicate
       host:port:server_name, missing root folder. Print the error and exit 1
       (`feat: config checks`)
-- [ ] 6. `config/broken/*.conf` plus `tests/config_test.rs`: every broken file is rejected,
-      and `server.conf` is accepted (`test: config`)
+- [x] 6. Unit tests in `parser.rs` and `checks.rs` with broken configs written as
+      strings: every one is rejected, and `server.conf` is accepted (`test: config`)
 
 ## Phase 3: Sockets and the loop (`src/net/`, `src/client.rs`)
 
