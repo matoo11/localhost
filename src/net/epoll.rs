@@ -9,6 +9,8 @@ use std::os::fd::RawFd;
 /// Interest flags for `add` / `modify`.
 pub const READ: u32 = libc::EPOLLIN as u32;
 pub const WRITE: u32 = libc::EPOLLOUT as u32;
+/// Only hang-ups and errors are reported.
+pub const NONE: u32 = 0;
 
 /// How many events one `wait` can return.
 const MAX_EVENTS: usize = 256;

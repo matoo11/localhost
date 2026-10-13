@@ -3,12 +3,16 @@
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
+use std::process::Child;
 use std::time::{Duration, Instant};
 
+use crate::cgi::{output, process, CgiJob};
 use crate::client::{Client, Progress};
 use crate::config::settings::Config;
-use crate::handlers;
-use crate::net::epoll::{Epoll, Event, READ, WRITE};
+use crate::handlers::{self, error_page, Outcome, Peer};
+use crate::http::response::Response;
+use crate::http::status::Status;
+use crate::net::epoll::{Epoll, Event, NONE, READ, WRITE};
 use crate::net::listener::Listener;
 use crate::session::SessionStore;
 
@@ -21,6 +25,10 @@ pub struct Server {
     listeners: HashMap<RawFd, Listener>,
     clients: HashMap<RawFd, Client>,
     sessions: SessionStore,
+    /// CGI pipe fd -> the client fd it belongs to.
+    pipes: HashMap<RawFd, RawFd>,
+    /// Finished or killed scripts we still have to `waitpid`.
+    zombies: Vec<Child>,
 }
 
 impl Server {
@@ -38,6 +46,8 @@ impl Server {
             listeners: by_fd,
             clients: HashMap::new(),
             sessions: SessionStore::default(),
+            pipes: HashMap::new(),
+            zombies: Vec::new(),
         })
     }
 
@@ -51,11 +61,15 @@ impl Server {
         for event in self.epoll.wait(TICK_MS)? {
             if self.listeners.contains_key(&event.fd) {
                 self.accept(event.fd);
+            } else if let Some(&client_fd) = self.pipes.get(&event.fd) {
+                self.handle_pipe(event, client_fd);
             } else {
                 self.handle_client(event);
             }
         }
         self.close_expired();
+        self.zombies
+            .retain_mut(|child| matches!(child.try_wait(), Ok(None)));
         Ok(())
     }
 
@@ -64,7 +78,7 @@ impl Server {
             return;
         };
         let listen = listener.listen.clone();
-        let Ok((stream, _address)) = listener.socket.accept() else {
+        let Ok((stream, address)) = listener.socket.accept() else {
             return;
         };
         if stream.set_nonblocking(true).is_err() {
@@ -72,8 +86,9 @@ impl Server {
         }
         let fd = stream.as_raw_fd();
         if self.epoll.add(fd, READ).is_ok() {
+            let peer = address.ip().to_string();
             self.clients
-                .insert(fd, Client::new(stream, listen, CLIENT_TIMEOUT));
+                .insert(fd, Client::new(stream, listen, peer, CLIENT_TIMEOUT));
         }
     }
 
@@ -107,30 +122,140 @@ impl Server {
         }
     }
 
-    /// If read_buf holds a complete request, prepare the response and switch to WRITE.
+    /// If read_buf holds a complete request, handle it.
     fn respond_if_ready(&mut self, fd: RawFd) {
         let Some(client) = self.clients.get_mut(&fd) else {
             return;
         };
         let config = &self.config;
-        let listen = &client.listen;
+        let peer = Peer {
+            listen: &client.listen,
+            addr: &client.peer,
+        };
         let parsed = client.parser.feed(&mut client.read_buf, |request| {
-            handlers::body_limit(config, listen, request)
+            handlers::body_limit(config, peer.listen, request)
         });
-        let (response, keep_alive) = match parsed {
+        let (outcome, keep_alive) = match parsed {
             Ok(None) => return,
             Ok(Some(request)) => (
-                handlers::handle(config, listen, &mut self.sessions, &request),
+                handlers::handle(config, &peer, &mut self.sessions, &request),
                 request.keep_alive(),
             ),
             // The rest of a bad request is unknown, so we cannot keep the connection.
-            Err(status) => (handlers::error_for(config, listen, status), false),
+            Err(status) => (
+                Outcome::Done(handlers::error_for(config, peer.listen, status)),
+                false,
+            ),
         };
         client.keep_alive = keep_alive;
-        client.write_buf = response.to_bytes(keep_alive);
+        match outcome {
+            Outcome::Done(response) => self.send(fd, response),
+            Outcome::Cgi(job) => self.start_cgi(fd, job),
+        }
+    }
+
+    fn send(&mut self, fd: RawFd, response: Response) {
+        let Some(client) = self.clients.get_mut(&fd) else {
+            return;
+        };
+        client.write_buf = response.to_bytes(client.keep_alive);
         client.written = 0;
         if self.epoll.modify(fd, WRITE).is_err() {
             self.close(fd);
+        }
+    }
+
+    fn start_cgi(&mut self, fd: RawFd, job: CgiJob) {
+        let error_pages = job.error_pages.clone();
+        let failed = || {
+            error_page::with_pages(&error_pages, handlers::error(Status::InternalServerError))
+        };
+        let Ok(cgi) = process::spawn(job) else {
+            return self.send(fd, failed());
+        };
+        let pipes = [(cgi.stdin_fd(), WRITE), (cgi.stdout_fd(), READ)];
+        let Some(client) = self.clients.get_mut(&fd) else {
+            return self.release_cgi(cgi, true);
+        };
+        client.cgi = Some(cgi);
+        // Ignore the browser until the script is done (hang-ups are still reported).
+        let mut ok = self.epoll.modify(fd, NONE).is_ok();
+        for (pipe, interest) in pipes {
+            if let Some(pipe) = pipe {
+                ok = ok && self.epoll.add(pipe, interest).is_ok();
+                self.pipes.insert(pipe, fd);
+            }
+        }
+        if !ok {
+            self.drop_cgi(fd);
+            self.send(fd, failed());
+        }
+    }
+
+    fn handle_pipe(&mut self, event: Event, client_fd: RawFd) {
+        let Some(cgi) = self
+            .clients
+            .get_mut(&client_fd)
+            .and_then(|client| client.cgi.as_mut())
+        else {
+            self.forget_pipe(event.fd);
+            return;
+        };
+        if cgi.stdin_fd() == Some(event.fd) {
+            if cgi.write_input() != Progress::Continue {
+                // All written (or the script stopped reading): closing stdin sends EOF.
+                cgi.stdin = None;
+                self.forget_pipe(event.fd);
+            }
+        } else if cgi.read_output() != Progress::Continue {
+            cgi.stdout = None;
+            self.forget_pipe(event.fd);
+            self.finish_cgi(client_fd);
+        }
+    }
+
+    /// The script closed its output: turn it into the response.
+    fn finish_cgi(&mut self, client_fd: RawFd) {
+        let Some(cgi) = self
+            .clients
+            .get_mut(&client_fd)
+            .and_then(|client| client.cgi.take())
+        else {
+            return;
+        };
+        let response = output::parse(&cgi.output)
+            .unwrap_or_else(|| handlers::error(Status::InternalServerError));
+        let response = error_page::with_pages(&cgi.error_pages, response);
+        self.release_cgi(cgi, false);
+        self.send(client_fd, response);
+    }
+
+    fn forget_pipe(&mut self, pipe: RawFd) {
+        let _ = self.epoll.delete(pipe);
+        self.pipes.remove(&pipe);
+    }
+
+    /// Stops the client's script, if it has one.
+    fn drop_cgi(&mut self, client_fd: RawFd) {
+        let cgi = self
+            .clients
+            .get_mut(&client_fd)
+            .and_then(|client| client.cgi.take());
+        if let Some(cgi) = cgi {
+            self.release_cgi(cgi, true);
+        }
+    }
+
+    /// Closes the pipes and keeps the script to reap later if it still runs.
+    fn release_cgi(&mut self, mut cgi: process::CgiProcess, kill: bool) {
+        for pipe in [cgi.stdin_fd(), cgi.stdout_fd()].into_iter().flatten() {
+            self.forget_pipe(pipe);
+        }
+        if matches!(cgi.child.try_wait(), Ok(None)) {
+            if kill {
+                let _ = cgi.child.kill();
+            }
+            self.zombies.push(cgi.child);
         }
     }
 
@@ -148,6 +273,7 @@ impl Server {
     }
 
     fn close(&mut self, fd: RawFd) {
+        self.drop_cgi(fd);
         let _ = self.epoll.delete(fd);
         self.clients.remove(&fd);
     }

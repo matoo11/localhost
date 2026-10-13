@@ -10,6 +10,7 @@ pub mod upload;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use crate::config::settings::{Config, Listen, ServerSettings, DEFAULT_MAX_BODY_SIZE};
+use crate::cgi::{self, env, CgiJob, Script};
 use crate::http::method::Method;
 use crate::http::request::Request;
 use crate::http::response::Response;
@@ -25,22 +26,37 @@ pub fn body_limit(config: &Config, listen: &Listen, request: &Request) -> usize 
         .map_or(DEFAULT_MAX_BODY_SIZE, |server| server.client_max_body_size)
 }
 
+/// Who sent the request: the host:port it came in on and the browser's address.
+pub struct Peer<'a> {
+    pub listen: &'a Listen,
+    pub addr: &'a str,
+}
+
+pub enum Outcome {
+    Done(Response),
+    /// The event loop must run this script; its output becomes the response.
+    Cgi(CgiJob),
+}
+
 pub fn handle(
     config: &Config,
-    listen: &Listen,
+    peer: &Peer,
     sessions: &mut SessionStore,
     request: &Request,
-) -> Response {
-    let Some(server) = find_server(config, listen, request.headers.get("Host")) else {
-        return error(Status::InternalServerError);
+) -> Outcome {
+    let Some(server) = find_server(config, peer.listen, request.headers.get("Host")) else {
+        return Outcome::Done(error(Status::InternalServerError));
     };
     if request.path == SESSION_DEMO && request.method == Method::Get {
-        return session_demo(sessions, request);
+        return Outcome::Done(session_demo(sessions, request));
     }
     // Last safety net: a bug in a handler gives 500 instead of killing the server.
-    let response = catch_unwind(AssertUnwindSafe(|| route_request(server, request)))
-        .unwrap_or_else(|_| error(Status::InternalServerError));
-    error_page::with_custom_page(server, response)
+    let outcome = catch_unwind(AssertUnwindSafe(|| route_request(server, peer, request)))
+        .unwrap_or_else(|_| Outcome::Done(error(Status::InternalServerError)));
+    match outcome {
+        Outcome::Done(response) => Outcome::Done(error_page::with_custom_page(server, response)),
+        cgi => cgi,
+    }
 }
 
 /// For errors found before we have a full request (400, 413, 408):
@@ -57,22 +73,47 @@ pub fn error(status: Status) -> Response {
     error_page::default_page(status)
 }
 
-fn route_request(server: &ServerSettings, request: &Request) -> Response {
+fn route_request(server: &ServerSettings, peer: &Peer, request: &Request) -> Outcome {
     let Some(route) = find_route(server, &request.path) else {
-        return error(Status::NotFound);
+        return Outcome::Done(error(Status::NotFound));
     };
     if !route.allows(request.method.as_str()) {
-        return error(Status::MethodNotAllowed).header("Allow", &route.methods.join(", "));
+        let response = error(Status::MethodNotAllowed).header("Allow", &route.methods.join(", "));
+        return Outcome::Done(response);
     }
     if let Some(target) = &route.redirect {
-        return redirect::redirect(target);
+        return Outcome::Done(redirect::redirect(target));
     }
-    match request.method {
+    if matches!(request.method, Method::Get | Method::Post) {
+        if let Some(script) = cgi::find_script(route, &request.path) {
+            return cgi_job(server, peer, script, request);
+        }
+    }
+    Outcome::Done(match request.method {
         Method::Get => static_files::serve(route, &request.path),
         Method::Post => upload::upload(route, request),
         Method::Delete => delete::delete(route, &request.path),
         Method::Other(_) => error(Status::MethodNotAllowed),
-    }
+    })
+}
+
+fn cgi_job(server: &ServerSettings, peer: &Peer, script: Script, request: &Request) -> Outcome {
+    // The script runs in its own folder, so it needs the full path.
+    let Ok(script_file) = script.path.canonicalize() else {
+        return Outcome::Done(error(Status::InternalServerError));
+    };
+    let info = env::ServerInfo {
+        name: server.server_names.first().map_or("localhost", String::as_str),
+        port: peer.listen.port,
+        remote_addr: peer.addr,
+    };
+    Outcome::Cgi(CgiJob {
+        interpreter: script.interpreter.clone(),
+        env: env::build(request, &script, &script_file, &info),
+        script: script_file,
+        body: request.body.clone(),
+        error_pages: server.error_pages.clone(),
+    })
 }
 
 fn session_demo(sessions: &mut SessionStore, request: &Request) -> Response {

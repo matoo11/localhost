@@ -1,6 +1,8 @@
 //! Default and custom error pages.
 
+use std::collections::HashMap;
 use std::fs;
+use std::path::PathBuf;
 
 use crate::config::settings::ServerSettings;
 use crate::http::response::{Response, SERVER_NAME};
@@ -16,11 +18,15 @@ pub fn default_page(status: Status) -> Response {
 }
 
 /// Swaps the body of an error response for the server's `error_page` file, if it has one.
-pub fn with_custom_page(server: &ServerSettings, mut response: Response) -> Response {
+pub fn with_custom_page(server: &ServerSettings, response: Response) -> Response {
+    with_pages(&server.error_pages, response)
+}
+
+pub fn with_pages(pages: &HashMap<u16, PathBuf>, mut response: Response) -> Response {
     if response.status.code() < 400 {
         return response;
     }
-    let Some(path) = server.error_pages.get(&response.status.code()) else {
+    let Some(path) = pages.get(&response.status.code()) else {
         return response;
     };
     let Ok(body) = fs::read(path) else {

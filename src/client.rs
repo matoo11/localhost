@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use crate::cgi::process::CgiProcess;
 use crate::config::settings::Listen;
 use crate::http::request::RequestParser;
 
@@ -19,25 +20,29 @@ pub enum Progress {
 pub struct Client {
     pub stream: TcpStream,
     pub listen: Listen,
+    pub peer: String,
     pub read_buf: Vec<u8>,
     pub write_buf: Vec<u8>,
     pub written: usize,
     pub deadline: Instant,
     pub parser: RequestParser,
     pub keep_alive: bool,
+    pub cgi: Option<CgiProcess>,
 }
 
 impl Client {
-    pub fn new(stream: TcpStream, listen: Listen, timeout: Duration) -> Self {
+    pub fn new(stream: TcpStream, listen: Listen, peer: String, timeout: Duration) -> Self {
         Self {
             stream,
             listen,
+            peer,
             read_buf: Vec::new(),
             write_buf: Vec::new(),
             written: 0,
             deadline: Instant::now() + timeout,
             parser: RequestParser::default(),
             keep_alive: false,
+            cgi: None,
         }
     }
 
