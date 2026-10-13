@@ -6,18 +6,14 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
 
 use crate::client::{Client, Progress};
+use crate::config::settings::DEFAULT_MAX_BODY_SIZE;
+use crate::http::status::Status;
 use crate::net::epoll::{Epoll, Event, READ, WRITE};
 use crate::net::listener::Listener;
 
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const TICK_MS: i32 = 1000;
 
-const HELLO: &[u8] = b"HTTP/1.1 200 OK\r\n\
-Content-Type: text/plain\r\n\
-Content-Length: 6\r\n\
-Connection: close\r\n\
-\r\n\
-Hello\n";
 
 pub struct Server {
     epoll: Epoll,
@@ -83,10 +79,23 @@ impl Server {
             client.write_once(CLIENT_TIMEOUT)
         } else if event.readable {
             let progress = client.read_once(CLIENT_TIMEOUT);
-            // Until we parse requests, any full header block gets HELLO.
-            if progress == Progress::Continue && has_header_end(&client.read_buf) {
-                client.read_buf.clear();
-                client.write_buf = HELLO.to_vec();
+            let parsed = match progress {
+                Progress::Continue => client
+                    .parser
+                    .feed(&mut client.read_buf, |_| DEFAULT_MAX_BODY_SIZE),
+                _ => Ok(None),
+            };
+            // Until we have real responses (task 11), answer with plain text.
+            let answer = match parsed {
+                Ok(None) => None,
+                Ok(Some(request)) => Some(plain(
+                    Status::Ok,
+                    &format!("Hello: {} {}\n", request.method.as_str(), request.path),
+                )),
+                Err(status) => Some(plain(status, &format!("{}\n", status.reason()))),
+            };
+            if let Some(answer) = answer {
+                client.write_buf = answer;
                 client.written = 0;
                 if self.epoll.modify(event.fd, WRITE).is_err() {
                     self.close(event.fd);
@@ -121,8 +130,14 @@ impl Server {
     }
 }
 
-fn has_header_end(buf: &[u8]) -> bool {
-    buf.windows(4).any(|window| window == b"\r\n\r\n")
+fn plain(status: Status, body: &str) -> Vec<u8> {
+    format!(
+        "HTTP/1.1 {} {}\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        status.code(),
+        status.reason(),
+        body.len()
+    )
+    .into_bytes()
 }
 
 #[cfg(test)]
@@ -134,18 +149,24 @@ mod tests {
     use std::net::TcpStream;
 
     #[test]
-    fn answers_hello_and_closes() {
+    fn answers_and_closes() {
         let config = parse("server { listen 127.0.0.1:0; }").unwrap();
         let listeners = open_listeners(&config).unwrap();
         let address = listeners[0].socket.local_addr().unwrap();
         std::thread::spawn(move || Server::new(listeners).unwrap().run());
 
         let mut browser = TcpStream::connect(address).unwrap();
-        browser.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n").unwrap();
+        browser.write_all(b"GET /a%20b HTTP/1.1\r\nHost: x\r\n").unwrap();
         browser.write_all(b"\r\n").unwrap();
         let mut answer = String::new();
         browser.read_to_string(&mut answer).unwrap();
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"));
-        assert!(answer.ends_with("\r\n\r\nHello\n"));
+        assert!(answer.ends_with("\r\n\r\nHello: GET /a b\n"));
+
+        let mut browser = TcpStream::connect(address).unwrap();
+        browser.write_all(b"BROKEN\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        browser.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     }
 }

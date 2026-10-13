@@ -4,6 +4,8 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use crate::http::request::RequestParser;
+
 const READ_CHUNK: usize = 8192;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -19,6 +21,7 @@ pub struct Client {
     pub write_buf: Vec<u8>,
     pub written: usize,
     pub deadline: Instant,
+    pub parser: RequestParser,
 }
 
 impl Client {
@@ -29,6 +32,7 @@ impl Client {
             write_buf: Vec::new(),
             written: 0,
             deadline: Instant::now() + timeout,
+            parser: RequestParser::default(),
         }
     }
 
