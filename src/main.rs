@@ -9,7 +9,6 @@ mod net;
 mod router;
 mod session;
 
-use std::os::fd::AsRawFd;
 use std::process::exit;
 
 fn main() {
@@ -42,21 +41,15 @@ fn main() {
             exit(1);
         }
     };
-    let epoll = match net::epoll::Epoll::new() {
-        Ok(epoll) => epoll,
-        Err(error) => {
-            eprintln!("localhost: epoll: {error}");
-            exit(1);
-        }
-    };
     for listener in &listeners {
-        if let Err(error) = epoll.add(listener.socket.as_raw_fd(), net::epoll::READ) {
-            eprintln!("localhost: epoll: {error}");
-            exit(1);
-        }
         println!(
             "listening on http://{}:{}",
             listener.listen.host, listener.listen.port
         );
+    }
+    let result = net::event_loop::Server::new(listeners).and_then(|mut server| server.run());
+    if let Err(error) = result {
+        eprintln!("localhost: {error}");
+        exit(1);
     }
 }

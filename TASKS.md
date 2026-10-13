@@ -48,7 +48,7 @@ these tasks are enough. One task = one commit, do them in order.
 
 - [x] 7. `epoll.rs`: safe `add` / `modify` / `delete` / `wait`, and a non-blocking
       listener for each unique host:port. Ignore `SIGPIPE` (`feat: epoll and listeners`)
-- [ ] 8. Event loop: accept clients, keep a `Client` (read buffer, write buffer + offset,
+- [x] 8. Event loop: accept clients, keep a `Client` (read buffer, write buffer + offset,
       deadline), switch between read and write interest, close on EOF or error, and
       send a hard-coded "Hello" (`feat: event loop`)
 
