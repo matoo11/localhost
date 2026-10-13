@@ -127,6 +127,9 @@ mod tests {
         assert_eq!(feed(b"zz\r\n", 100), Err(Status::BadRequest));
         assert_eq!(feed(b"3\r\nabcX\r\n", 100), Err(Status::BadRequest));
         assert_eq!(feed(b"10\r\n", 15), Err(Status::PayloadTooLarge));
-        assert_eq!(feed(b"ffffffffffffffffffff\r\n", 100), Err(Status::BadRequest));
+        assert_eq!(
+            feed(b"ffffffffffffffffffff\r\n", 100),
+            Err(Status::BadRequest)
+        );
     }
 }

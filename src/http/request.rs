@@ -124,7 +124,10 @@ fn body_state(request: Request, limit: usize) -> Result<State, Status> {
 /// Removes the request line and headers from `buf` once they are all there.
 fn take_head(buf: &mut Vec<u8>) -> Result<Option<Request>, Status> {
     // Empty lines before a request are allowed (RFC 9112, 2.2).
-    let blank = buf.iter().take_while(|&&b| b == b'\r' || b == b'\n').count();
+    let blank = buf
+        .iter()
+        .take_while(|&&b| b == b'\r' || b == b'\n')
+        .count();
     buf.drain(..blank);
 
     let Some(end) = head_end(buf) else {
@@ -221,9 +224,12 @@ mod tests {
 
     #[test]
     fn simple_get() {
-        let request = parse_all(b"GET /a%20b/c?x=1&y=%20 HTTP/1.1\r\nHost: localhost\r\nX-A:  1 \r\n\r\n", 0)
-            .unwrap()
-            .unwrap();
+        let request = parse_all(
+            b"GET /a%20b/c?x=1&y=%20 HTTP/1.1\r\nHost: localhost\r\nX-A:  1 \r\n\r\n",
+            0,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(request.method, Method::Get);
         assert_eq!(request.path, "/a b/c");
         assert_eq!(request.query, "x=1&y=%20");
@@ -260,10 +266,15 @@ mod tests {
 
     #[test]
     fn waits_for_more() {
-        assert!(parse_all(b"GET / HTTP/1.1\r\nHost: x\r\n", 0).unwrap().is_none());
-        assert!(parse_all(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nabc", 100)
+        assert!(parse_all(b"GET / HTTP/1.1\r\nHost: x\r\n", 0)
             .unwrap()
             .is_none());
+        assert!(parse_all(
+            b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nabc",
+            100
+        )
+        .unwrap()
+        .is_none());
     }
 
     #[test]
@@ -292,14 +303,24 @@ mod tests {
     fn head_too_big() {
         let mut data = b"GET / HTTP/1.1\r\nHost: x\r\nX: ".to_vec();
         data.resize(MAX_HEAD + 10, b'a');
-        assert_eq!(parse_all(&data, 0).map(|r| r.is_some()), Err(Status::BadRequest));
+        assert_eq!(
+            parse_all(&data, 0).map(|r| r.is_some()),
+            Err(Status::BadRequest)
+        );
     }
 
     #[test]
     fn body_too_big() {
         let data = b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 11\r\n\r\n";
-        assert_eq!(parse_all(data, 10).map(|r| r.is_some()), Err(Status::PayloadTooLarge));
-        let data = b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nhello!\r\n6\r\n";
-        assert_eq!(parse_all(data, 10).map(|r| r.is_some()), Err(Status::PayloadTooLarge));
+        assert_eq!(
+            parse_all(data, 10).map(|r| r.is_some()),
+            Err(Status::PayloadTooLarge)
+        );
+        let data =
+            b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n6\r\nhello!\r\n6\r\n";
+        assert_eq!(
+            parse_all(data, 10).map(|r| r.is_some()),
+            Err(Status::PayloadTooLarge)
+        );
     }
 }

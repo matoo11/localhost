@@ -47,7 +47,8 @@ fn main() {
             listener.listen.host, listener.listen.port
         );
     }
-    let result = net::event_loop::Server::new(listeners).and_then(|mut server| server.run());
+    let result =
+        net::event_loop::Server::new(config, listeners).and_then(|mut server| server.run());
     if let Err(error) = result {
         eprintln!("localhost: {error}");
         exit(1);

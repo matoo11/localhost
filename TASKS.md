@@ -61,12 +61,12 @@ these tasks are enough. One task = one commit, do them in order.
       too-big body gives 413 as soon as we know (`feat: request parser`)
 - [x] 11. `Response` builder (`Date`, `Server`, `Content-Length`, MIME by extension),
       keep-alive and `Connection: close` (`feat: responses and keep-alive`)
-- [ ] 12. `tests/http_test.rs`: split packets, chunked, malformed, oversized
+- [x] 12. `tests/http_test.rs`: split packets, chunked, malformed, oversized
       (`test: request parser`)
 
 ## Phase 5: Routing and handlers (`src/router.rs`, `src/handlers/`)
 
-- [ ] 13. Pick the server by `Host` (the first one on that port is the default), pick the
+- [x] 13. Pick the server by `Host` (the first one on that port is the default), pick the
       route by longest prefix, send 405 + `Allow`, and handle redirects
       (`feat: routing`)
 - [ ] 14. Turn the URL into a file path under root, with 403 on `..`. Serve the file,

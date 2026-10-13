@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
+use crate::config::settings::Listen;
 use crate::http::request::RequestParser;
 
 const READ_CHUNK: usize = 8192;
@@ -17,6 +18,7 @@ pub enum Progress {
 
 pub struct Client {
     pub stream: TcpStream,
+    pub listen: Listen,
     pub read_buf: Vec<u8>,
     pub write_buf: Vec<u8>,
     pub written: usize,
@@ -26,9 +28,10 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn new(stream: TcpStream, timeout: Duration) -> Self {
+    pub fn new(stream: TcpStream, listen: Listen, timeout: Duration) -> Self {
         Self {
             stream,
+            listen,
             read_buf: Vec::new(),
             write_buf: Vec::new(),
             written: 0,
@@ -43,7 +46,8 @@ impl Client {
         match self.stream.read(&mut chunk) {
             Ok(0) => Progress::Closed,
             Ok(n) => {
-                self.read_buf.extend_from_slice(chunk.get(..n).unwrap_or_default());
+                self.read_buf
+                    .extend_from_slice(chunk.get(..n).unwrap_or_default());
                 self.deadline = Instant::now() + timeout;
                 Progress::Continue
             }

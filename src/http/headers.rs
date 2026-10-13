@@ -67,10 +67,16 @@ mod tests {
         let mut headers = Headers::new();
         headers.add("Set-Cookie", "a=1");
         headers.add("set-cookie", "b=2");
-        assert_eq!(headers.get_all("Set-Cookie").collect::<Vec<_>>(), vec!["a=1", "b=2"]);
+        assert_eq!(
+            headers.get_all("Set-Cookie").collect::<Vec<_>>(),
+            vec!["a=1", "b=2"]
+        );
 
         headers.set("SET-COOKIE", "c=3");
-        assert_eq!(headers.get_all("set-cookie").collect::<Vec<_>>(), vec!["c=3"]);
+        assert_eq!(
+            headers.get_all("set-cookie").collect::<Vec<_>>(),
+            vec!["c=3"]
+        );
 
         headers.remove("Set-Cookie");
         assert_eq!(headers.iter().count(), 0);

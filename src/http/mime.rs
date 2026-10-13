@@ -35,7 +35,10 @@ mod tests {
 
     #[test]
     fn known_and_unknown() {
-        assert_eq!(from_path(Path::new("www/index.HTML")), "text/html; charset=utf-8");
+        assert_eq!(
+            from_path(Path::new("www/index.HTML")),
+            "text/html; charset=utf-8"
+        );
         assert_eq!(from_path(Path::new("a/b.png")), "image/png");
         assert_eq!(from_path(Path::new("noext")), "application/octet-stream");
     }

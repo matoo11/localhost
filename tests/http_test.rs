@@ -1,1 +1,153 @@
 //! Real requests against a running server.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::{Child, Command};
+use std::thread::sleep;
+use std::time::Duration;
+
+struct Server {
+    child: Child,
+    port: u16,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn start() -> Server {
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let config = format!(
+        "server {{
+            listen 127.0.0.1:{port};
+            client_max_body_size 1048576;
+            location / {{ methods GET POST; root www; index index.html; }}
+        }}"
+    );
+    let path = format!("{}/http_test_{port}.conf", env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(&path, config).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_localhost"))
+        .arg(&path)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    for _ in 0..50 {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            return Server { child, port };
+        }
+        sleep(Duration::from_millis(50));
+    }
+    panic!("server did not start");
+}
+
+impl Server {
+    fn connect(&self) -> TcpStream {
+        let stream = TcpStream::connect(("127.0.0.1", self.port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+    }
+
+    /// Sends the pieces with a small pause between them, then reads until the server closes.
+    fn send(&self, pieces: &[&[u8]]) -> String {
+        let mut stream = self.connect();
+        for piece in pieces {
+            stream.write_all(piece).unwrap();
+            sleep(Duration::from_millis(5));
+        }
+        let mut answer = Vec::new();
+        let _ = stream.read_to_end(&mut answer);
+        String::from_utf8_lossy(&answer).to_string()
+    }
+}
+
+fn status(answer: &str) -> u16 {
+    answer
+        .get(9..12)
+        .and_then(|code| code.parse().ok())
+        .unwrap_or(0)
+}
+
+#[test]
+fn split_packets() {
+    let server = start();
+    let request = b"GET /index.html HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    let bytes: Vec<&[u8]> = request.chunks(1).collect();
+    assert_eq!(status(&server.send(&bytes)), 200);
+    assert_eq!(status(&server.send(&[&request[..10], &request[10..]])), 200);
+}
+
+#[test]
+fn bodies() {
+    let server = start();
+    let fixed = server.send(&[
+        b"POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nContent-Length: 11\r\n\r\nhello",
+        b" world",
+    ]);
+    assert!(!matches!(status(&fixed), 400 | 413), "{fixed}");
+
+    let chunked = server.send(&[
+        b"POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n",
+        b"5\r\nhello\r\n",
+        b"6\r\n world\r\n",
+        b"0\r\n\r\n",
+    ]);
+    assert!(!matches!(status(&chunked), 400 | 413), "{chunked}");
+}
+
+#[test]
+fn malformed() {
+    let server = start();
+    for request in [
+        &b"hello\r\n\r\n"[..],
+        b"GET / HTTP/1.1\r\n\r\n",
+        b"GET / HTTP/9.9\r\nHost: x\r\n\r\n",
+        b"GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n",
+        b"GET / HTTP/1.1\r\nHost: x\r\nbad header\r\n\r\n",
+        b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: -1\r\n\r\n",
+        b"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n",
+    ] {
+        let answer = server.send(&[request]);
+        assert_eq!(status(&answer), 400, "{}", String::from_utf8_lossy(request));
+    }
+}
+
+#[test]
+fn oversized() {
+    let server = start();
+    let body = server.send(&[b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2000000\r\n\r\n"]);
+    assert_eq!(status(&body), 413);
+
+    let chunked = format!(
+        "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n",
+        2_000_000
+    );
+    assert_eq!(status(&server.send(&[chunked.as_bytes()])), 413);
+
+    let mut head = b"GET / HTTP/1.1\r\nHost: x\r\nX-Big: ".to_vec();
+    head.resize(40_000, b'a');
+    assert_eq!(status(&server.send(&[&head])), 400);
+}
+
+#[test]
+fn keep_alive_and_survival() {
+    let server = start();
+    let answer = server.send(&[
+        b"GET / HTTP/1.1\r\nHost: x\r\n\r\nGET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+    ]);
+    assert_eq!(answer.matches("HTTP/1.1 200").count(), 2, "{answer}");
+
+    // A client that hangs up mid-request must not hurt the server.
+    drop(server.connect().write_all(b"GET / HTT"));
+    let ok = server.send(&[b"GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"]);
+    assert_eq!(status(&ok), 200);
+}

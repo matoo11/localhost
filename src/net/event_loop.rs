@@ -6,10 +6,8 @@ use std::os::fd::{AsRawFd, RawFd};
 use std::time::{Duration, Instant};
 
 use crate::client::{Client, Progress};
-use crate::config::settings::DEFAULT_MAX_BODY_SIZE;
-use crate::http::request::Request;
-use crate::http::response::Response;
-use crate::http::status::Status;
+use crate::config::settings::Config;
+use crate::handlers;
 use crate::net::epoll::{Epoll, Event, READ, WRITE};
 use crate::net::listener::Listener;
 
@@ -17,13 +15,14 @@ const CLIENT_TIMEOUT: Duration = Duration::from_secs(30);
 const TICK_MS: i32 = 1000;
 
 pub struct Server {
+    config: Config,
     epoll: Epoll,
     listeners: HashMap<RawFd, Listener>,
     clients: HashMap<RawFd, Client>,
 }
 
 impl Server {
-    pub fn new(listeners: Vec<Listener>) -> io::Result<Self> {
+    pub fn new(config: Config, listeners: Vec<Listener>) -> io::Result<Self> {
         let epoll = Epoll::new()?;
         let mut by_fd = HashMap::new();
         for listener in listeners {
@@ -32,6 +31,7 @@ impl Server {
             by_fd.insert(fd, listener);
         }
         Ok(Self {
+            config,
             epoll,
             listeners: by_fd,
             clients: HashMap::new(),
@@ -60,6 +60,7 @@ impl Server {
         let Some(listener) = self.listeners.get(&listener_fd) else {
             return;
         };
+        let listen = listener.listen.clone();
         let Ok((stream, _address)) = listener.socket.accept() else {
             return;
         };
@@ -68,7 +69,8 @@ impl Server {
         }
         let fd = stream.as_raw_fd();
         if self.epoll.add(fd, READ).is_ok() {
-            self.clients.insert(fd, Client::new(stream, CLIENT_TIMEOUT));
+            self.clients
+                .insert(fd, Client::new(stream, listen, CLIENT_TIMEOUT));
         }
     }
 
@@ -107,13 +109,20 @@ impl Server {
         let Some(client) = self.clients.get_mut(&fd) else {
             return;
         };
-        let (response, keep_alive) =
-            match client.parser.feed(&mut client.read_buf, |_| DEFAULT_MAX_BODY_SIZE) {
-                Ok(None) => return,
-                Ok(Some(request)) => (handle(&request), request.keep_alive()),
-                // The rest of a bad request is unknown, so we cannot keep the connection.
-                Err(status) => (Response::text(status, status.reason()), false),
-            };
+        let config = &self.config;
+        let listen = &client.listen;
+        let parsed = client.parser.feed(&mut client.read_buf, |request| {
+            handlers::body_limit(config, listen, request)
+        });
+        let (response, keep_alive) = match parsed {
+            Ok(None) => return,
+            Ok(Some(request)) => (
+                handlers::handle(config, listen, &request),
+                request.keep_alive(),
+            ),
+            // The rest of a bad request is unknown, so we cannot keep the connection.
+            Err(status) => (handlers::error(status), false),
+        };
         client.keep_alive = keep_alive;
         client.write_buf = response.to_bytes(keep_alive);
         client.written = 0;
@@ -141,14 +150,6 @@ impl Server {
     }
 }
 
-/// Placeholder until routing (task 13).
-fn handle(request: &Request) -> Response {
-    Response::text(
-        Status::Ok,
-        &format!("Hello: {} {}\n", request.method.as_str(), request.path),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,10 +159,10 @@ mod tests {
     use std::net::TcpStream;
 
     fn start() -> std::net::SocketAddr {
-        let config = parse("server { listen 127.0.0.1:0; }").unwrap();
+        let config = parse("server { listen 127.0.0.1:0; location / { root www; } }").unwrap();
         let listeners = open_listeners(&config).unwrap();
         let address = listeners[0].socket.local_addr().unwrap();
-        std::thread::spawn(move || Server::new(listeners).unwrap().run());
+        std::thread::spawn(move || Server::new(config, listeners).unwrap().run());
         address
     }
 
@@ -175,7 +176,9 @@ mod tests {
     fn close_and_errors() {
         let address = start();
         let mut browser = TcpStream::connect(address).unwrap();
-        browser.write_all(b"GET /a%20b HTTP/1.1\r\nHost: x\r\n").unwrap();
+        browser
+            .write_all(b"GET /a%20b HTTP/1.1\r\nHost: x\r\n")
+            .unwrap();
         browser.write_all(b"Connection: close\r\n\r\n").unwrap();
         let answer = read_all(&mut browser);
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"));
@@ -196,7 +199,9 @@ mod tests {
         let mut browser = TcpStream::connect(address).unwrap();
         let mut buf = [0u8; 4096];
 
-        browser.write_all(b"GET /one HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+        browser
+            .write_all(b"GET /one HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
         let n = browser.read(&mut buf).unwrap();
         let first = String::from_utf8_lossy(&buf[..n]).to_string();
         assert!(first.contains("Connection: keep-alive\r\n"));

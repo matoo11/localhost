@@ -162,12 +162,17 @@ mod tests {
     #[test]
     fn bad_routes() {
         let wrap = |route: &str| format!("server {{ listen 127.0.0.1:80; {route} }}");
-        assert!(error_of(&wrap("location / { root nope_dir; }")).contains("root folder nope_dir not found"));
+        assert!(error_of(&wrap("location / { root nope_dir; }"))
+            .contains("root folder nope_dir not found"));
         assert!(error_of(&wrap("location / { }")).contains("needs a 'root' or a 'redirect'"));
         assert!(error_of(&wrap("location / { redirect 200 /x; }")).contains("redirect code 200"));
-        assert!(error_of(&wrap("location / { root www; } location / { root www; }"))
-            .contains("appears twice"));
-        assert!(error_of(&wrap("location / { root www; cgi .py /no/python; }"))
-            .contains("interpreter /no/python not found"));
+        assert!(
+            error_of(&wrap("location / { root www; } location / { root www; }"))
+                .contains("appears twice")
+        );
+        assert!(
+            error_of(&wrap("location / { root www; cgi .py /no/python; }"))
+                .contains("interpreter /no/python not found")
+        );
     }
 }

@@ -120,7 +120,11 @@ impl Parser {
                 kind: TokenKind::Word(path),
                 ..
             }) if path.starts_with('/') => path,
-            _ => return Err(format!("line {line}: 'location' needs a path starting with '/'")),
+            _ => {
+                return Err(format!(
+                    "line {line}: 'location' needs a path starting with '/'"
+                ))
+            }
         };
         self.expect_open("location", line)?;
         let mut route = RouteSettings::new(&path);
@@ -172,7 +176,11 @@ fn server_option(
         ("listen" | "server_name" | "client_max_body_size" | "error_page", _) => {
             return Err(wrong_args(name, line))
         }
-        _ => return Err(format!("line {line}: unknown option '{name}' in server block")),
+        _ => {
+            return Err(format!(
+                "line {line}: unknown option '{name}' in server block"
+            ))
+        }
     }
     Ok(())
 }
@@ -214,11 +222,14 @@ fn route_option(
                 .cgi
                 .insert(extension.clone(), PathBuf::from(interpreter));
         }
-        (
-            "methods" | "root" | "index" | "autoindex" | "redirect" | "upload_dir" | "cgi",
-            _,
-        ) => return Err(wrong_args(name, line)),
-        _ => return Err(format!("line {line}: unknown option '{name}' in location block")),
+        ("methods" | "root" | "index" | "autoindex" | "redirect" | "upload_dir" | "cgi", _) => {
+            return Err(wrong_args(name, line))
+        }
+        _ => {
+            return Err(format!(
+                "line {line}: unknown option '{name}' in location block"
+            ))
+        }
     }
     Ok(())
 }
@@ -282,10 +293,7 @@ mod tests {
         assert_eq!(old.redirect.as_ref().map(|r| r.code), Some(301));
 
         let cgi = &main.routes[3];
-        assert_eq!(
-            cgi.cgi.get(".py"),
-            Some(&PathBuf::from("/usr/bin/python3"))
-        );
+        assert_eq!(cgi.cgi.get(".py"), Some(&PathBuf::from("/usr/bin/python3")));
     }
 
     fn error_of(source: &str) -> String {

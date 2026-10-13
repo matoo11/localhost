@@ -40,7 +40,10 @@ mod tests {
     #[test]
     fn parses_methods() {
         assert_eq!(Method::parse("GET"), Some(Method::Get));
-        assert_eq!(Method::parse("DELETE").map(|m| m.as_str().to_string()), Some("DELETE".into()));
+        assert_eq!(
+            Method::parse("DELETE").map(|m| m.as_str().to_string()),
+            Some("DELETE".into())
+        );
         assert_eq!(Method::parse("PUT"), Some(Method::Other("PUT".into())));
         assert_eq!(Method::parse("get"), None);
         assert_eq!(Method::parse(""), None);

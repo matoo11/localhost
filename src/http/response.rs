@@ -30,7 +30,11 @@ impl Response {
     }
 
     pub fn text(status: Status, text: &str) -> Self {
-        Self::with_body(status, "text/plain; charset=utf-8", text.as_bytes().to_vec())
+        Self::with_body(
+            status,
+            "text/plain; charset=utf-8",
+            text.as_bytes().to_vec(),
+        )
     }
 
     pub fn html(status: Status, html: &str) -> Self {
@@ -116,7 +120,8 @@ mod tests {
 
     #[test]
     fn bytes() {
-        let text = String::from_utf8(Response::text(Status::NotFound, "nope").to_bytes(true)).unwrap();
+        let text =
+            String::from_utf8(Response::text(Status::NotFound, "nope").to_bytes(true)).unwrap();
         assert!(text.starts_with("HTTP/1.1 404 Not Found\r\nDate: "));
         assert!(text.contains("\r\nServer: localhost/0.1\r\n"));
         assert!(text.contains("\r\nContent-Type: text/plain; charset=utf-8\r\n"));

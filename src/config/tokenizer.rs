@@ -33,7 +33,9 @@ pub fn tokenize(source: &str) -> Vec<Token> {
     let mut tokens = Vec::new();
     for (index, raw_line) in source.lines().enumerate() {
         let line = index + 1;
-        let text = raw_line.split_once('#').map_or(raw_line, |(before, _)| before);
+        let text = raw_line
+            .split_once('#')
+            .map_or(raw_line, |(before, _)| before);
         let mut word = String::new();
         for c in text.chars() {
             let kind = match c {
