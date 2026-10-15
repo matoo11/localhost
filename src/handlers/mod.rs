@@ -9,8 +9,8 @@ pub mod upload;
 
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use crate::config::settings::{Config, Listen, ServerSettings, DEFAULT_MAX_BODY_SIZE};
 use crate::cgi::{self, env, CgiJob, Script};
+use crate::config::settings::{Config, Listen, ServerSettings, DEFAULT_MAX_BODY_SIZE};
 use crate::http::method::Method;
 use crate::http::request::Request;
 use crate::http::response::Response;
@@ -103,7 +103,10 @@ fn cgi_job(server: &ServerSettings, peer: &Peer, script: Script, request: &Reque
         return Outcome::Done(error(Status::InternalServerError));
     };
     let info = env::ServerInfo {
-        name: server.server_names.first().map_or("localhost", String::as_str),
+        name: server
+            .server_names
+            .first()
+            .map_or("localhost", String::as_str),
         port: peer.listen.port,
         remote_addr: peer.addr,
     };

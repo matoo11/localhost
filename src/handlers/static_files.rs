@@ -123,10 +123,16 @@ mod tests {
         let file = serve(&route, "/files/a.txt");
         assert_eq!(file.status, Status::Ok);
         assert_eq!(file.body, b"hello");
-        assert_eq!(header(&file, "Content-Type"), Some("text/plain; charset=utf-8"));
+        assert_eq!(
+            header(&file, "Content-Type"),
+            Some("text/plain; charset=utf-8")
+        );
 
         assert_eq!(serve(&route, "/files/missing.txt").status, Status::NotFound);
-        assert_eq!(serve(&route, "/files/../Cargo.toml").status, Status::Forbidden);
+        assert_eq!(
+            serve(&route, "/files/../Cargo.toml").status,
+            Status::Forbidden
+        );
 
         let redirect = serve(&route, "/files/with_index");
         assert_eq!(redirect.status, Status::MovedPermanently);

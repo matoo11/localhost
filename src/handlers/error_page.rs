@@ -32,7 +32,9 @@ pub fn with_pages(pages: &HashMap<u16, PathBuf>, mut response: Response) -> Resp
     let Ok(body) = fs::read(path) else {
         return response;
     };
-    response.headers.set("Content-Type", "text/html; charset=utf-8");
+    response
+        .headers
+        .set("Content-Type", "text/html; charset=utf-8");
     response.body = body;
     response
 }
@@ -55,7 +57,7 @@ mod tests {
         let fallback = with_custom_page(&server, default_page(Status::InternalServerError));
         assert!(String::from_utf8_lossy(&fallback.body).contains("500 Internal Server Error"));
 
-        let ok = with_custom_page(&server, Response::text(Status::Ok, "fine"));
+        let ok = with_custom_page(&server, Response::html(Status::Ok, "fine"));
         assert_eq!(ok.body, b"fine");
     }
 }

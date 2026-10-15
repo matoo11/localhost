@@ -89,20 +89,20 @@ these tasks are enough. One task = one commit, do them in order.
       (`feat: cgi`)
 - [x] 19. CGI cleanup: kill a script after 5 s and answer 504. A script that fails gives 500.
       Reap every child with `try_wait` (`feat: cgi timeout`)
-- [ ] 20. Add `www/cgi-bin/hello.py`, `form.py` and `slow.py`, with tests for GET, POST,
+- [x] 20. Add `www/cgi-bin/hello.py`, `form.py` and `slow.py`, with tests for GET, POST,
       query string and slow (`test: cgi`)
 
 ## Phase 7: Hardening and stress
 
-- [ ] 21. Client timeouts: 408 for an unfinished request, close idle keep-alive. Handle
+- [x] 21. Client timeouts: 408 for an unfinished request, close idle keep-alive. Handle
       `EINTR` / `EAGAIN` everywhere (`feat: timeouts`)
-- [ ] 22. `tests/stress.sh`: `siege -b` on an empty page with availability >= 99.5%,
+- [x] 22. `tests/stress.sh`: `siege -b` on an empty page with availability >= 99.5%,
       and the open-fd count before and after. Fix what it finds (`test: stress`)
 
 ## Phase 8: Finish
 
-- [ ] 23. README: how to run, config options, how the loop and CGI work, how to test
+- [x] 23. README: how to run, config options, how the loop and CGI work, how to test
       (`docs: readme`)
-- [ ] 24. `cargo fmt`, `cargo clippy --all-targets` clean, all tests green
+- [x] 24. `cargo fmt`, `cargo clippy --all-targets` clean, all tests green
       (`style: final check`)
 - [ ] 25. Bonus (only if there's time): `.php` CGI through `/usr/bin/php` (`feat: php cgi`)

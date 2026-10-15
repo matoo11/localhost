@@ -31,6 +31,7 @@ pub struct Server {
     pipes: HashMap<RawFd, RawFd>,
     /// Finished or killed scripts we still have to `waitpid`.
     zombies: Vec<Child>,
+    client_timeout: Duration,
 }
 
 impl Server {
@@ -50,6 +51,7 @@ impl Server {
             sessions: SessionStore::default(),
             pipes: HashMap::new(),
             zombies: Vec::new(),
+            client_timeout: CLIENT_TIMEOUT,
         })
     }
 
@@ -60,12 +62,10 @@ impl Server {
     }
 
     fn turn(&mut self) -> io::Result<()> {
-        let exiting = self.clients.values().any(|client| {
-            client
-                .cgi
-                .as_ref()
-                .is_some_and(|cgi| cgi.stdout.is_none())
-        });
+        let exiting = self
+            .clients
+            .values()
+            .any(|client| client.cgi.as_ref().is_some_and(|cgi| cgi.stdout.is_none()));
         let timeout = if exiting { SHORT_TICK_MS } else { TICK_MS };
         for event in self.epoll.wait(timeout)? {
             if self.listeners.contains_key(&event.fd) {
@@ -98,19 +98,20 @@ impl Server {
         if self.epoll.add(fd, READ).is_ok() {
             let peer = address.ip().to_string();
             self.clients
-                .insert(fd, Client::new(stream, listen, peer, CLIENT_TIMEOUT));
+                .insert(fd, Client::new(stream, listen, peer, self.client_timeout));
         }
     }
 
     fn handle_client(&mut self, event: Event) {
         let fd = event.fd;
+        let timeout = self.client_timeout;
         let Some(client) = self.clients.get_mut(&fd) else {
             return;
         };
         let progress = if event.writable {
-            client.write_once(CLIENT_TIMEOUT)
+            client.write_once(timeout)
         } else if event.readable {
-            client.read_once(CLIENT_TIMEOUT)
+            client.read_once(timeout)
         } else {
             Progress::Closed
         };
@@ -170,6 +171,7 @@ impl Server {
         };
         client.write_buf = response.to_bytes(client.keep_alive);
         client.written = 0;
+        client.deadline = Instant::now() + self.client_timeout;
         if self.epoll.modify(fd, WRITE).is_err() {
             self.close(fd);
         }
@@ -177,9 +179,8 @@ impl Server {
 
     fn start_cgi(&mut self, fd: RawFd, job: CgiJob) {
         let error_pages = job.error_pages.clone();
-        let failed = || {
-            error_page::with_pages(&error_pages, handlers::error(Status::InternalServerError))
-        };
+        let failed =
+            || error_page::with_pages(&error_pages, handlers::error(Status::InternalServerError));
         let Ok(cgi) = process::spawn(job) else {
             return self.send(fd, failed());
         };
@@ -187,6 +188,7 @@ impl Server {
         let Some(client) = self.clients.get_mut(&fd) else {
             return self.release_cgi(cgi, true);
         };
+        client.deadline = cgi.deadline + self.client_timeout;
         client.cgi = Some(cgi);
         // Ignore the browser until the script is done (hang-ups are still reported).
         let mut ok = self.epoll.modify(fd, NONE).is_ok();
@@ -270,7 +272,8 @@ impl Server {
                 .map(|cgi| cgi.error_pages.clone());
             if let Some(pages) = pages {
                 self.drop_cgi(fd);
-                let response = error_page::with_pages(&pages, handlers::error(Status::GatewayTimeout));
+                let response =
+                    error_page::with_pages(&pages, handlers::error(Status::GatewayTimeout));
                 self.send(fd, response);
             }
         }
@@ -305,6 +308,7 @@ impl Server {
         }
     }
 
+    /// A silent client: 408 if it stopped in the middle of a request, otherwise close.
     fn close_expired(&mut self) {
         let now = Instant::now();
         let expired: Vec<RawFd> = self
@@ -314,7 +318,20 @@ impl Server {
             .map(|(fd, _)| *fd)
             .collect();
         for fd in expired {
-            self.close(fd);
+            let Some(client) = self.clients.get_mut(&fd) else {
+                continue;
+            };
+            let waiting = client.write_buf.is_empty() && client.cgi.is_none();
+            let half_request = !client.read_buf.is_empty() || !client.parser.is_idle();
+            if waiting && half_request {
+                client.keep_alive = false;
+                client.read_buf.clear();
+                let response =
+                    handlers::error_for(&self.config, &client.listen, Status::RequestTimeout);
+                self.send(fd, response);
+            } else {
+                self.close(fd);
+            }
         }
     }
 
@@ -334,7 +351,9 @@ mod tests {
     use std::net::TcpStream;
 
     fn start() -> std::net::SocketAddr {
-        let config = parse("server { listen 127.0.0.1:0; location / { root www; index index.html; } }").unwrap();
+        let config =
+            parse("server { listen 127.0.0.1:0; location / { root www; index index.html; } }")
+                .unwrap();
         let listeners = open_listeners(&config).unwrap();
         let address = listeners[0].socket.local_addr().unwrap();
         std::thread::spawn(move || Server::new(config, listeners).unwrap().run());
@@ -390,5 +409,38 @@ mod tests {
         let rest = read_all(&mut browser);
         assert!(rest.contains("It works!"));
         assert!(rest.contains("HTTP/1.1 404 Not Found"));
+    }
+
+    #[test]
+    fn timeouts() {
+        let config =
+            parse("server { listen 127.0.0.1:0; location / { root www; index index.html; } }")
+                .unwrap();
+        let listeners = open_listeners(&config).unwrap();
+        let address = listeners[0].socket.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let mut server = Server::new(config, listeners).unwrap();
+            server.client_timeout = Duration::from_millis(500);
+            server.run()
+        });
+
+        let mut half = TcpStream::connect(address).unwrap();
+        half.write_all(b"GET / HTTP/1.1\r\nHost:").unwrap();
+        let answer = read_all(&mut half);
+        assert!(
+            answer.starts_with("HTTP/1.1 408 Request Timeout\r\n"),
+            "{answer}"
+        );
+        assert!(answer.contains("Connection: close\r\n"));
+
+        let mut silent = TcpStream::connect(address).unwrap();
+        assert_eq!(read_all(&mut silent), "");
+
+        let mut idle = TcpStream::connect(address).unwrap();
+        idle.write_all(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+            .unwrap();
+        let answer = read_all(&mut idle);
+        assert_eq!(answer.matches("HTTP/1.1 200 OK").count(), 1);
+        assert!(!answer.contains("408"));
     }
 }

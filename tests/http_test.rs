@@ -1,5 +1,7 @@
 //! Real requests against a running server.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::process::{Child, Command};
@@ -34,6 +36,7 @@ fn start() -> Server {
             client_max_body_size 1048576;
             location / {{ methods GET POST; root www; index index.html; }}
             location /up {{ methods GET POST DELETE; root {uploads}; upload_dir {uploads}; }}
+            location /cgi-bin {{ methods GET POST; root www/cgi-bin; cgi .py /usr/bin/python3; }}
         }}"
     );
     let path = format!("{}/http_test_{port}.conf", env!("CARGO_TARGET_TMPDIR"));
@@ -54,6 +57,9 @@ fn start() -> Server {
         }
         sleep(Duration::from_millis(50));
     }
+    let mut child = child;
+    let _ = child.kill();
+    let _ = child.wait();
     panic!("server did not start");
 }
 
@@ -185,9 +191,8 @@ fn keep_alive_and_survival() {
 fn sessions() {
     let server = start();
     let get = |cookie: &str| {
-        let request = format!(
-            "GET /session HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{cookie}\r\n"
-        );
+        let request =
+            format!("GET /session HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{cookie}\r\n");
         server.send(&[request.as_bytes()])
     };
     let first = get("");
@@ -205,4 +210,46 @@ fn sessions() {
     let stranger = get("");
     assert!(stranger.contains("visited this page 1 time"));
     assert!(!stranger.contains(id));
+}
+
+fn get(server: &Server, target: &str) -> String {
+    let request = format!("GET {target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+    server.send(&[request.as_bytes()])
+}
+
+#[test]
+fn cgi_get_and_query() {
+    let server = start();
+    let answer = get(&server, "/cgi-bin/hello.py/some/path?x=1&y=two");
+    assert_eq!(status(&answer), 200, "{answer}");
+    assert!(answer.contains("Content-Type: text/html"));
+    assert!(answer.contains("REQUEST_METHOD = GET"));
+    assert!(answer.contains("QUERY_STRING = x=1&y=two"));
+    assert!(answer.contains("PATH_INFO = /some/path"));
+}
+
+#[test]
+fn cgi_post_form() {
+    let server = start();
+    let body = "name=Ali&message=hello+there";
+    let request = format!(
+        "POST /cgi-bin/form.py HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\
+         Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    let answer = server.send(&[request.as_bytes()]);
+    assert_eq!(status(&answer), 200, "{answer}");
+    assert!(answer.contains("Thanks, Ali!"));
+    assert!(answer.contains("Your message: hello there"));
+}
+
+#[test]
+fn cgi_errors() {
+    let server = start();
+    assert_eq!(status(&get(&server, "/cgi-bin/broken.py")), 500);
+    assert_eq!(status(&get(&server, "/cgi-bin/missing.py")), 404);
+
+    let started = std::time::Instant::now();
+    assert_eq!(status(&get(&server, "/cgi-bin/slow.py")), 504);
+    assert!(started.elapsed() < Duration::from_secs(8));
 }

@@ -36,7 +36,10 @@ pub fn find_script(route: &RouteSettings, url_path: &str) -> Option<Script> {
     let mut url = route.path.trim_end_matches('/').to_string();
     let parts: Vec<&str> = rest.split('/').filter(|p| !p.is_empty()).collect();
     for (i, part) in parts.iter().enumerate() {
-        if Path::new(part).components().any(|c| c == Component::ParentDir) {
+        if Path::new(part)
+            .components()
+            .any(|c| c == Component::ParentDir)
+        {
             return None;
         }
         path.push(part);

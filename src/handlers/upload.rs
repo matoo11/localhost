@@ -37,7 +37,11 @@ pub fn upload(route: &RouteSettings, request: &Request) -> Response {
             return error(Status::InternalServerError);
         }
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
-        saved.push(format!("{}/{}", route.path.trim_end_matches('/'), file_name));
+        saved.push(format!(
+            "{}/{}",
+            route.path.trim_end_matches('/'),
+            file_name
+        ));
     }
 
     let links: String = saved
@@ -90,9 +94,10 @@ fn multipart_files<'a>(body: &'a [u8], boundary: &str) -> Option<Vec<(String, &'
 
 /// `filename="a.txt"` from the part's `Content-Disposition`. Empty: no file chosen.
 fn file_name(head: &str) -> Option<String> {
-    let disposition = head
-        .lines()
-        .find(|line| line.to_ascii_lowercase().starts_with("content-disposition:"))?;
+    let disposition = head.lines().find(|line| {
+        line.to_ascii_lowercase()
+            .starts_with("content-disposition:")
+    })?;
     let start = disposition.find("filename=\"")? + "filename=\"".len();
     let name = disposition.get(start..)?.split('"').next()?;
     (!name.is_empty()).then(|| name.to_string())
