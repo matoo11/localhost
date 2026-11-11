@@ -253,3 +253,84 @@ fn cgi_errors() {
     assert_eq!(status(&get(&server, "/cgi-bin/slow.py")), 504);
     assert!(started.elapsed() < Duration::from_secs(8));
 }
+
+/// Audit: several servers on one port, some of them broken. The broken ones
+/// are skipped and the good ones still answer, even when one of their
+/// addresses cannot be opened.
+#[test]
+fn broken_servers_do_not_stop_the_good_ones() {
+    let free_port = || {
+        TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    };
+    let port = free_port();
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken_port = taken.local_addr().unwrap().port();
+    let config = format!(
+        "server {{
+            listen 127.0.0.1:{port};
+            server_name broken-option;
+            colour red;
+            location / {{ root www; }}
+        }}
+        server {{
+            listen 127.0.0.1:{port};
+            server_name broken-root;
+            location / {{ root no_such_folder; }}
+        }}
+        server {{
+            listen 127.0.0.1:{port};
+            listen 127.0.0.1:{taken_port};
+            server_name good.local;
+            location / {{ root www/site2; index index.html; }}
+        }}
+        server {{
+            listen 127.0.0.1:{port};
+            server_name main.local;
+            location / {{ root www; index index.html; }}
+        }}"
+    );
+    let path = format!("{}/broken_servers_{port}.conf", env!("CARGO_TARGET_TMPDIR"));
+    std::fs::write(&path, config).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_localhost"))
+        .arg(&path)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let server = Server {
+        child,
+        port,
+        uploads: String::new(),
+    };
+    let mut up = false;
+    for _ in 0..50 {
+        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            up = true;
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    assert!(up, "server did not start with one broken config");
+
+    let ask = |host: &str| {
+        let request = format!("GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        server.send(&[request.as_bytes()])
+    };
+    let site2 = std::fs::read_to_string("www/site2/index.html").unwrap();
+    let main = std::fs::read_to_string("www/index.html").unwrap();
+    let good = ask("good.local");
+    assert_eq!(status(&good), 200, "{good}");
+    assert!(good.ends_with(&site2));
+    let other = ask("main.local");
+    assert_eq!(status(&other), 200, "{other}");
+    assert!(other.ends_with(&main));
+    // The broken servers were dropped: their names fall back to the first
+    // good server on the port.
+    assert!(ask("broken-root").ends_with(&site2));
+    drop(taken);
+}

@@ -10,6 +10,8 @@ use std::path::Path;
 use super::settings::{Config, RouteSettings, ServerSettings};
 
 /// Returns the first mistake found, as a message for the user.
+/// Strict version: one bad server fails the whole config (used by the tests).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn check(config: &Config) -> Result<(), String> {
     if config.servers.is_empty() {
         return Err("no 'server' block".to_string());
@@ -39,6 +41,56 @@ pub fn check(config: &Config) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Like `check`, but a bad server is dropped instead of failing the whole
+/// config. Returns the servers that passed, and one message per dropped server.
+/// Fails only when no server is left.
+pub fn check_each(config: Config) -> Result<(Config, Vec<String>), String> {
+    let mut kept = Config::default();
+    let mut skipped = Vec::new();
+    // (host, port, server_name) already used by a kept server
+    let mut seen = HashSet::new();
+    for (index, server) in config.servers.into_iter().enumerate() {
+        let label = server_label(index, &server);
+        if let Err(error) = check_server(&server) {
+            skipped.push(format!("{label}: {error}"));
+            continue;
+        }
+        let names = if server.server_names.is_empty() {
+            vec![String::new()]
+        } else {
+            server.server_names.clone()
+        };
+        let mut keys = Vec::new();
+        let mut taken = None;
+        for listen in &server.listens {
+            for name in &names {
+                let key = (listen.host.clone(), listen.port, name.clone());
+                if seen.contains(&key) {
+                    taken = Some(format!(
+                        "{label}: another server already uses {}:{} with server_name '{name}'",
+                        listen.host, listen.port
+                    ));
+                }
+                keys.push(key);
+            }
+        }
+        match taken {
+            Some(error) => skipped.push(error),
+            None => {
+                seen.extend(keys);
+                kept.servers.push(server);
+            }
+        }
+    }
+    if kept.servers.is_empty() {
+        return Err(match skipped.last() {
+            Some(error) => format!("no working 'server' block (last error: {error})"),
+            None => "no 'server' block".to_string(),
+        });
+    }
+    Ok((kept, skipped))
 }
 
 /// `server 2 (site2.local)`, used at the start of error messages.
@@ -173,6 +225,33 @@ mod tests {
         assert!(
             error_of(&wrap("location / { root www; cgi .py /no/python; }"))
                 .contains("interpreter /no/python not found")
+        );
+    }
+
+    #[test]
+    fn check_each_keeps_the_good_servers() {
+        let source = "server { listen 127.0.0.1:80; server_name a; location / { root www; } }
+                      server { listen 127.0.0.1:80; server_name b; location / { root nope_dir; } }
+                      server { listen 127.0.0.1:80; server_name a; location / { root www; } }
+                      server { listen 127.0.0.1:80; server_name c; location / { root www; } }";
+        let (config, skipped) = check_each(parse(source).unwrap()).unwrap();
+        let names: Vec<_> = config.servers.iter().map(|s| s.server_names[0].clone()).collect();
+        assert_eq!(names, vec!["a", "c"]);
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped[0].starts_with("server 2 (b): location /: root folder nope_dir"));
+        assert!(skipped[1].starts_with("server 3 (a): another server already uses"));
+    }
+
+    #[test]
+    fn check_each_fails_when_nothing_is_left() {
+        let source = "server { listen 127.0.0.1:0; }";
+        assert!(check_each(parse(source).unwrap())
+            .err()
+            .unwrap_or_default()
+            .contains("port 0"));
+        assert_eq!(
+            check_each(parse("# nothing\n").unwrap()).err().unwrap_or_default(),
+            "no 'server' block"
         );
     }
 }

@@ -22,25 +22,37 @@ fn main() {
             exit(1);
         }
     };
-    let config = match config::parser::parse(&source) {
-        Ok(config) => config,
+    // A broken server block is skipped with a warning; the other servers
+    // still start. We only stop when nothing usable is left.
+    let (config, skipped) = match config::parser::parse_each(&source) {
+        Ok(parsed) => parsed,
         Err(error) => {
             eprintln!("localhost: {path}: {error}");
             exit(1);
         }
     };
-    if let Err(error) = config::checks::check(&config) {
-        eprintln!("localhost: {path}: {error}");
-        exit(1);
+    for error in &skipped {
+        eprintln!("localhost: {path}: skipping {error}");
     }
-    net::listener::ignore_sigpipe();
-    let listeners = match net::listener::open_listeners(&config) {
-        Ok(listeners) => listeners,
+    let (config, skipped) = match config::checks::check_each(config) {
+        Ok(checked) => checked,
         Err(error) => {
-            eprintln!("localhost: cannot listen on {error}");
+            eprintln!("localhost: {path}: {error}");
             exit(1);
         }
     };
+    for error in &skipped {
+        eprintln!("localhost: {path}: skipping {error}");
+    }
+    net::listener::ignore_sigpipe();
+    let (listeners, failed) = net::listener::open_each(&config);
+    for error in &failed {
+        eprintln!("localhost: cannot listen on {error} (skipped)");
+    }
+    if listeners.is_empty() {
+        eprintln!("localhost: no address could be opened");
+        exit(1);
+    }
     for listener in &listeners {
         println!(
             "listening on http://{}:{}",

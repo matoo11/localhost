@@ -10,6 +10,8 @@ use super::settings::{Config, Listen, Redirect, RouteSettings, ServerSettings};
 use super::tokenizer::{tokenize, Token, TokenKind};
 
 /// Reads the whole config text into a `Config`.
+/// Strict version: the first mistake fails the whole file (used by the tests).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn parse(source: &str) -> Result<Config, String> {
     let mut parser = Parser {
         tokens: tokenize(source),
@@ -33,6 +35,43 @@ pub fn parse(source: &str) -> Result<Config, String> {
     Ok(config)
 }
 
+/// Like `parse`, but a mistake inside one `server { }` block only drops that
+/// block: its error goes into the returned list and the other servers are kept.
+/// Mistakes that hide where a block ends (an unclosed `{`, text outside any
+/// server) still fail the whole file.
+pub fn parse_each(source: &str) -> Result<(Config, Vec<String>), String> {
+    let mut parser = Parser {
+        tokens: tokenize(source),
+        pos: 0,
+    };
+    let mut config = Config::default();
+    let mut skipped = Vec::new();
+    while let Some(token) = parser.next() {
+        match token.kind {
+            TokenKind::Word(ref w) if w == "server" => {
+                let start = parser.pos;
+                match parser.server(token.line) {
+                    Ok(server) => config.servers.push(server),
+                    Err(error) => {
+                        if !parser.skip_block(start) {
+                            return Err(error);
+                        }
+                        skipped.push(format!("server on line {}: {error}", token.line));
+                    }
+                }
+            }
+            other => {
+                return Err(format!(
+                    "line {}: expected 'server', found {}",
+                    token.line,
+                    other.describe()
+                ))
+            }
+        }
+    }
+    Ok((config, skipped))
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -43,6 +82,24 @@ impl Parser {
         let token = self.tokens.get(self.pos).cloned();
         self.pos += 1;
         token
+    }
+
+    /// Moves past the `{ ... }` block that starts at `start`, counting nested
+    /// braces. Returns false if the block is never closed.
+    fn skip_block(&mut self, start: usize) -> bool {
+        let mut depth = 0usize;
+        for (index, token) in self.tokens.iter().enumerate().skip(start) {
+            match token.kind {
+                TokenKind::Open => depth += 1,
+                TokenKind::Close if depth <= 1 => {
+                    self.pos = index + 1;
+                    return true;
+                }
+                TokenKind::Close => depth -= 1,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The line of the last token, for errors at the end of the file.
@@ -334,5 +391,27 @@ mod tests {
         assert!(error_of("server { location / { autoindex yes; } }").contains("'on' or 'off'"));
         assert!(error_of("server { location / { root; } }").contains("wrong arguments"));
         assert!(error_of("location / { }").contains("expected 'server'"));
+    }
+
+    #[test]
+    fn parse_each_skips_only_the_broken_server() {
+        let source = "server { listen 127.0.0.1:80; server_name a; }
+                      server { listen 127.0.0.1:80; colour red; location / { root www; } }
+                      server { listen 127.0.0.1:80\n }
+                      server { listen 127.0.0.1:80; server_name b; }";
+        let (config, skipped) = parse_each(source).unwrap();
+        let names: Vec<_> = config.servers.iter().map(|s| s.server_names.clone()).collect();
+        assert_eq!(names, vec![vec!["a".to_string()], vec!["b".to_string()]]);
+        assert_eq!(skipped.len(), 2);
+        assert!(skipped[0].contains("unknown option 'colour'"));
+        assert!(skipped[1].contains("missing ';'"));
+    }
+
+    #[test]
+    fn parse_each_still_fails_on_unclosed_block() {
+        let source = "server { listen 127.0.0.1:80; }
+                      server { listen 127.0.0.1:80; colour red;";
+        assert!(parse_each(source).is_err());
+        assert!(parse_each("location / { }").is_err());
     }
 }
