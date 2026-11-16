@@ -105,12 +105,19 @@ fn check_server(server: &ServerSettings) -> Result<(), String> {
     if server.listens.is_empty() {
         return Err("no 'listen'".to_string());
     }
+    let mut listens = HashSet::new();
     for listen in &server.listens {
         if listen.host.parse::<Ipv4Addr>().is_err() {
             return Err(format!("bad host '{}' (use an IPv4 address)", listen.host));
         }
         if listen.port == 0 {
             return Err("port 0 is not allowed".to_string());
+        }
+        if !listens.insert((listen.host.as_str(), listen.port)) {
+            return Err(format!(
+                "listen {}:{} appears twice",
+                listen.host, listen.port
+            ));
         }
     }
     for code in server.error_pages.keys() {
@@ -209,6 +216,28 @@ mod tests {
         let source = "server { listen 127.0.0.1:80; server_name a; }
                       server { listen 127.0.0.1:80; server_name b; }";
         assert_eq!(error_of(source), "");
+    }
+
+    #[test]
+    fn same_port_twice_in_one_server() {
+        let source = "server { listen 127.0.0.1:8080; listen 127.0.0.1:8080; server_name a; }";
+        assert_eq!(
+            error_of(source),
+            "server 1 (a): listen 127.0.0.1:8080 appears twice"
+        );
+        let (config, skipped) = check_each(
+            parse(
+                "server { listen 127.0.0.1:8080; listen 127.0.0.1:8080; server_name a; }
+                 server { listen 127.0.0.1:8081; server_name b; }",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(config.servers.len(), 1);
+        assert_eq!(skipped, vec!["server 1 (a): listen 127.0.0.1:8080 appears twice"]);
+        // Same port on different hosts is fine.
+        let source = "server { listen 127.0.0.1:8080; listen 0.0.0.0:8080; }";
+        assert!(!error_of(source).contains("appears twice"));
     }
 
     #[test]
